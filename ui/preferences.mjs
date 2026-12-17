@@ -3,6 +3,7 @@ import { shortcut } from '../shortcut.mjs'
 
 // Use the same keys, permitted values and defaults as Orca's plugin detail page.
 export function preferences(settings, ui) {
+  ui.pluginVersion.textContent = 'v' + manifest.version
   const controls = new Map()
   function status(text, error = false) {
     ui.saveStatus.textContent = text

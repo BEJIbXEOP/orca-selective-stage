@@ -66,13 +66,26 @@ function decorate(pane, block, index, info, color, other, expand) {
   }
 }
 
-function arrow(parent, label, title, action, disabled = false) {
+const icons = {
+  take: 'M4 4l8 8-8 8 M13 4l8 8-8 8',
+  revert: 'M3 20v-3a7 7 0 0 1 7-7h11 M15 4l6 6-6 6',
+  accept: 'M4 12l5 5L20 6',
+  reject: 'M6 6l12 12 M18 6L6 18'
+}
+
+function blockButton(parent, icon, title, action, disabled = false) {
   const button = document.createElement('button')
-  button.textContent = label
+  button.className = icon
   button.title = title
   button.setAttribute('aria-label', title)
   button.disabled = disabled
-  if (label === '×') button.className = 'reject'
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+  svg.setAttribute('viewBox', '0 0 24 24')
+  svg.setAttribute('aria-hidden', 'true')
+  const path = document.createElementNS(svg.namespaceURI, 'path')
+  path.setAttribute('d', icons[icon])
+  svg.append(path)
+  button.append(svg)
   button.onclick = action
   parent.append(button)
 }
@@ -233,16 +246,15 @@ export class Comparison {
           join.style.height = Math.max(1, size) * height + 'px'
           join.style.setProperty('--start', Math.max(2, counts[left.key] * height) + 'px')
           join.style.setProperty('--end', Math.max(2, counts[right.key] * height) + 'px')
-          const direction = left === this.result ? '«' : '»'
           if (this.merge) {
             const name = side === 'left' ? 'локальную версию' : 'внешнюю версию'
             const locked = Boolean(done || decision[side] !== undefined)
-            arrow(join, decision[side] === true ? '✓' : direction, 'Принять ' + name,
+            blockButton(join, decision[side] === true ? 'accept' : 'take', 'Принять ' + name,
               () => this.actions.decide(i, side, true), locked)
-            arrow(join, '×', 'Отклонить ' + name, () => this.actions.decide(i, side, false), locked)
+            blockButton(join, 'reject', 'Отклонить ' + name, () => this.actions.decide(i, side, false), locked)
           } else {
             const equal = draft.values[i] === normalize(section.right)
-            arrow(join, equal ? '↶' : direction, equal ? 'Вернуть блок' : 'Взять блок в черновик',
+            blockButton(join, equal ? 'revert' : 'take', equal ? 'Вернуть блок' : 'Взять блок в черновик',
               () => this.actions.take(i, equal))
           }
           track.append(join)

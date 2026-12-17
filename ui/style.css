@@ -49,7 +49,7 @@ header strong { flex-shrink: 0; }
   border: 1px solid var(--border); border-radius: 7px; box-shadow: 0 8px 24px #0005;
 }
 #preferences::backdrop { background: #0005; }
-#preferences .bar { position: sticky; top: 0; background: var(--card); }
+#preferences .bar { position: sticky; top: 0; background: var(--card); gap: 8px; padding: 5px 9px; }
 #dismiss { font-size: 17px; }
 #fields { display: grid; gap: 12px; padding: 12px; }
 #fields label { display: grid; gap: 4px; min-width: 0; }
@@ -139,6 +139,7 @@ main { display: flex; flex: 1; min-width: 0; flex-direction: column; overflow: h
 }
 #panes .cm-lineNumbers .cm-gutterElement { font-size: max(9px, calc(var(--code-size) - 2px)); }
 .rail { width: 36px; position: relative; flex: none; overflow: hidden; background: var(--bg); border-inline: 1px solid var(--border); }
+.merge .rail { width: 46px; }
 .rail::before { content: ''; display: block; height: 28px; background: var(--card); border-bottom: 1px solid var(--border); position: relative; z-index: 1; }
 .track { position: absolute; top: 29px; width: 100%; }
 .join { position: absolute; width: 100%; display: flex; justify-content: center; align-items: flex-start; }
@@ -147,7 +148,16 @@ main { display: flex; flex: 1; min-width: 0; flex-direction: column; overflow: h
   background: color-mix(in srgb, var(--tone) 30%, transparent);
 }
 .join.active { box-shadow: inset 0 2px var(--tone); }
-.rail button { position: relative; min-width: 16px; min-height: 0; padding: 0 2px; color: var(--fg); font: bold 16px/min(20px, var(--row-height)) monospace; }
+.rail button {
+  position: relative; flex: 1; min-width: 0; height: min(26px, var(--row-height));
+  display: grid; place-items: center; padding: 0; color: var(--fg);
+}
+.rail svg {
+  width: min(22px, var(--row-height)); height: min(22px, var(--row-height));
+  fill: none; stroke: currentColor; stroke-width: 2.8; stroke-linecap: round; stroke-linejoin: round;
+}
+/* Take points into the editable pane. Revert points back to the source. */
+.result + .rail .take svg, .rail:has(+ .result) .revert svg { transform: scaleX(-1); }
 .rail button:hover:enabled { background: var(--accent); color: white; }
 .add, .done { --tone: var(--plus); }
 .del { --tone: var(--minus); }

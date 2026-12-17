@@ -16,8 +16,11 @@
     <button id="options" title="Настройки Selective Stage" aria-label="Настройки Selective Stage" aria-haspopup="dialog" disabled>⚙</button>
     <button id="refresh" title="Обновить изменения" aria-label="Обновить">↻</button>
   </header>
-  <dialog id="preferences" aria-labelledby="prefsTitle">
-    <div class="bar"><strong id="prefsTitle">Настройки</strong><span class="grow"></span>
+  <dialog id="preferences" aria-labelledby="prefsTitle" aria-describedby="pluginVersion">
+    <div class="bar">
+      <strong id="prefsTitle">Настройки</strong>
+      <small id="pluginVersion"></small>
+      <span class="grow"></span>
       <button id="dismiss" aria-label="Закрыть настройки">×</button>
     </div>
     <div id="fields"></div>
