@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Selective Stage</title>
+  <link rel="stylesheet" href="style.css">
+  <script defer src="editor.bundle.js"></script>
+</head>
+<body>
+  <header>
+    <button id="tree" title="Показать или скрыть файлы" aria-label="Файлы">☰</button>
+    <strong>Selective Stage</strong>
+    <span id="branch"></span>
+    <div class="grow"></div>
+    <button id="refresh" title="Обновить изменения" aria-label="Обновить">↻</button>
+  </header>
+  <div id="repository" hidden>
+    <div id="root"></div>
+    <div id="cwd" hidden></div>
+  </div>
+  <div id="layout">
+    <aside>
+      <input id="filter" type="search" placeholder="Найти файл" aria-label="Найти файл">
+      <nav id="files" aria-label="Изменённые файлы"></nav>
+    </aside>
+    <main>
+      <div id="toolbar" hidden>
+        <div class="bar">
+          <button id="back" title="Открыть список файлов">‹ Файлы</button>
+          <strong id="filename"></strong>
+          <span id="position"></span>
+          <button id="prev" title="Предыдущий блок · Shift+F7" aria-label="Предыдущий блок">↑</button>
+          <button id="next" title="Следующий блок · F7" aria-label="Следующий блок">↓</button>
+          <button id="fold" title="Свернуть неизменённые строки" aria-label="Свернуть контекст">⋯</button>
+          <button id="close" title="Закрыть diff и перейти к следующему файлу" aria-label="Закрыть diff">×</button>
+        </div>
+        <div class="bar tools">
+          <button id="undo" title="Отменить · Ctrl+Z" aria-label="Отменить">↶</button>
+          <button id="redo" title="Повторить · Ctrl+Shift+Z" aria-label="Повторить">↷</button>
+          <button id="reset" title="Сбросить черновик текущего файла">Сбросить</button>
+          <button id="selection" hidden>Взять строки</button>
+          <button id="resolve" hidden>✓ Разобран</button>
+          <span class="grow"></span>
+          <span id="summary"></span>
+          <button id="apply" class="primary" title="Применить · Ctrl+Enter">В staged</button>
+        </div>
+        <label id="mode" hidden><input type="checkbox" id="metadata"><span></span></label>
+      </div>
+      <div id="notice" role="status" hidden></div>
+      <div id="empty">Чтение изменений…</div>
+      <div id="panes" hidden></div>
+    </main>
+  </div>
+</body>
+</html>

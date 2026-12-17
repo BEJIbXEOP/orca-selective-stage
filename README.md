@@ -1,0 +1,59 @@
+# Selective Stage
+
+Review local Git changes side by side, stage individual lines and resolve conflicts in a three-way editor.
+
+Requires Orca 1.4.309 or later. In **Settings → Plugins**, search the Community catalog for **Selective Stage** by **bejibxeop**. Review the requested access before enabling it.
+
+## Prepare a commit
+
+Open a **local** Git workspace. In the right sidebar, select **Selective Stage**
+and click a changed file. A reusable tab shows the diff. The interface is in Russian.
+
+![Preparing a change](images/review.png)
+
+- **Unstaged** compares the draft index on the left with the working copy on the right.
+- **Staged** compares HEAD on the left with the draft index on the right.
+- Use the arrow between columns to take a block, or select lines and click
+  **Взять строки**. You can edit the draft directly. Ctrl/Cmd+Enter writes it
+  to the Git index. F7 and Shift+F7 move between changes.
+- **+**, **−** and Space apply whole-file operations immediately.
+  Group buttons act on the files visible after filtering. The operation stops
+  if a file-to-directory replacement would change other index entries.
+- For blocks with mixed line endings, take a whole side or keep the line count
+  when editing manually.
+- Drafts stay in memory per workspace and repository while the tab is open.
+  Apply or discard them before closing the tab or reloading the plugin.
+  Refresh with **↻** after external edits. Text diffs require UTF-8.
+  The list shows up to 1,500 entries. Large and binary files support whole-file staging.
+
+## Resolve a conflict
+
+Open a file in **Conflicts**. The local and incoming versions surround the
+editable result. Accept or reject each side. After manual edits, mark the
+block resolved. **Решено** writes the result to the working copy and stages it.
+
+![Resolving a merge conflict](images/merge.png)
+
+## Access and platform details
+
+This **trusted worker runs with your user account's permissions**. Review the
+source before approval. It needs Git on PATH. It reads workspace metadata,
+opens an editor tab and invokes local Git commands. The tab uses an identifier
+in `.git/Review.selective-stage` or an ignored `.orca-selective-stage/` folder
+for linked worktrees and nested workspace folders.
+
+On Linux the sidebar follows the focused terminal. It uses ps and /proc to
+match Orca terminal handles to local shell processes and read their working
+directories. When directories differ, it queries the local Orca CLI for the
+active pane. The 100 ms timer skips overlapping polls. Multiple repositories
+can cause significant CPU usage. Check the repository path above the tree
+before staging. Other platforms use the workspace path. Remote workspaces
+are unsupported. The plugin does not push commits or send telemetry.
+
+## Development
+
+The compiled editor is included. To rebuild from the repository root with Node.js 24 and npm, run `npm ci` and `npm run build`. Run `npm test` to exercise temporary Git repositories. Validate with `orca-ide plugin check .`. On systems where the Orca CLI is called `orca`, use that command instead.
+
+## License
+
+[MIT](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.txt)

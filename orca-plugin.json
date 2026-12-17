@@ -1,0 +1,66 @@
+{
+  "manifestVersion": 2,
+  "id": "selective-stage",
+  "name": "Selective Stage",
+  "version": "2.1.0",
+  "description": "Review local Git changes side by side, stage individual lines and resolve conflicts in a three-way editor.",
+  "engines": {
+    "orca": ">=1.4.309"
+  },
+  "execution": "trusted-worker",
+  "main": "worker.mjs",
+  "capabilities": [
+    {
+      "kind": "workspace:read"
+    },
+    {
+      "kind": "workspace:write"
+    }
+  ],
+  "contributes": {
+    "panels": [
+      {
+        "id": "files",
+        "title": "Selective Stage",
+        "icon": "layers",
+        "entry": "ui/index.html"
+      }
+    ],
+    "customEditors": [
+      {
+        "id": "review",
+        "title": "Selective Stage",
+        "extensions": [
+          ".selective-stage"
+        ],
+        "entry": "ui/index.html",
+        "frame": "isolated"
+      }
+    ],
+    "newFiles": [
+      {
+        "id": "review",
+        "title": "Selective Stage",
+        "extension": ".selective-stage"
+      }
+    ]
+  },
+  "publisher": "bejibxeop",
+  "license": "MIT",
+  "homepage": "https://github.com/BEJIbXEOP/orca-selective-stage",
+  "icon": "images/icon.png",
+  "cover": {
+    "path": "images/cover.png",
+    "alt": "Selective Stage · Stage lines and resolve conflicts"
+  },
+  "screenshots": [
+    {
+      "path": "images/review.png",
+      "alt": "Side-by-side comparison of a Git index draft and the working copy"
+    },
+    {
+      "path": "images/merge.png",
+      "alt": "Three-way merge with an editable result between the local and incoming versions"
+    }
+  ]
+}

@@ -1,0 +1,164 @@
+import { isAbsolute } from 'node:path'
+import { applyFile, changeFiles, conflict, listFiles, repoBranch, repoRoot, reviewFile } from './git.mjs'
+import { reviewTab } from './review-tab.mjs'
+import { terminalDirectory } from './terminal.mjs'
+
+const maxDraftSize = 950_000
+
+function fileParams(input) {
+  const path = input?.path
+  if (typeof input?.workspaceId !== 'string' || typeof path !== 'string' ||
+      !path || isAbsolute(path) || path.includes('\0') ||
+      path.split('/').some((part) => !part || part === '..' || part === '.')) {
+    throw new Error('Некорректный путь к файлу.')
+  }
+  return input
+}
+
+export default function activate(orca, locate = terminalDirectory) {
+  const uploads = new Map()
+  const selections = new Map()
+  const dirtyEditors = new Map()
+
+  async function location(signal, expectedId) {
+    const context = await orca.host.call('workspace.readContext', {}, { signal })
+    const id = context?.workspaceId
+    if (expectedId !== undefined && expectedId !== id) {
+      throw conflict('Активный workspace изменился. Откройте свежий diff.')
+    }
+    if (!id) throw new Error('Откройте локальный Git workspace в Orca.')
+    const { workspaces } = await orca.host.call('workspace.list', {}, { signal })
+    const workspace = workspaces.find((item) => item.id === id)
+    if (!workspace || (workspace.hostId !== 'local' && workspace.hostId !== null) ||
+        !isAbsolute(workspace.path) || /^[\\/]{2}wsl[.$]/i.test(workspace.path)) {
+      throw new Error('Выберите локальный Git workspace.')
+    }
+    const cwd = await locate(workspace.path, context.terminals, signal)
+    return { directory: workspace.path, cwd: cwd ?? workspace.path, workspaceId: id, terminal: Boolean(cwd) }
+  }
+
+  async function focusedRepo(signal, expected, ifChanged) {
+    const active = await location(signal, expected?.workspaceId)
+    if (ifChanged?.workspaceId === active.workspaceId && ifChanged.cwd === active.cwd) return null
+    let root
+    try {
+      root = await repoRoot(active.cwd, signal)
+    } catch (error) {
+      if (/not a git repository/i.test(error.message)) {
+        throw new Error('Нет Git-репозитория в ' + active.cwd)
+      }
+      throw error
+    }
+    if (expected && expected.root !== root) {
+      throw conflict('Активный репозиторий изменился. Обновите список изменений.')
+    }
+    return { ...active, root }
+  }
+
+  orca.panels.handle('surface', (_input, { panel }) => panel.surface)
+  orca.panels.handle('location', (_input, { signal }) => location(signal))
+  orca.panels.handle('list', async (input, { signal, panel }) => {
+    // A poll only reads Git if the directory changed. Use the same focus
+    // sample for the new tree instead of launching the Orca CLI a second time.
+    const repo = await focusedRepo(signal, undefined, input?.ifChanged)
+    if (!repo) return null
+    const { root, directory, ...workspace } = repo
+    const [files, branch] = await Promise.all([listFiles(root, signal), repoBranch(root, signal)])
+    const selected = selections.get(workspace.workspaceId)
+    const selection = selected?.root === root && (panel.surface === 'panel' || input?.token === selected.token)
+      ? selected : null
+    return { ...workspace, root, branch, ...files, selection, caller: panel.id }
+  })
+
+  orca.panels.handle('open', async (input, { signal, panel }) => {
+    const { workspaceId, path, area } = fileParams(input)
+    if (panel.surface !== 'panel' || !['unstaged', 'staged', 'untracked', 'conflicts'].includes(area)) {
+      throw new Error('Выберите файл в боковой панели.')
+    }
+    const { directory, root } = await focusedRepo(signal, input)
+    const tab = await reviewTab(directory)
+    await orca.host.call('editor.open', { workspaceId, path: tab.path }, { signal })
+    // A cold editor reads this on its first list. A reused tab hears the event.
+    const selection = { workspaceId, root, token: tab.token, path, area }
+    selections.set(workspaceId, selection)
+    orca.panels.post('selected', selection)
+    return { ok: true }
+  })
+
+  // Protect in-memory edits from whole-file actions in another frame. Expire
+  // registrations when Orca closes a tab without running its pagehide handler.
+  orca.panels.handle('drafts', ({ files }, { panel }) => {
+    if (panel.surface !== 'editor' || !Array.isArray(files)) throw new Error('Некорректный черновик.')
+    if (files.length) dirtyEditors.set(panel.id, { files, expires: Date.now() + 90_000 })
+    else dirtyEditors.delete(panel.id)
+    return { ok: true }
+  })
+
+  orca.panels.handle('review', async (input, { signal }) => {
+    const { path } = fileParams(input)
+    const { root } = await focusedRepo(signal, input)
+    return reviewFile(root, path, signal, input.area)
+  })
+
+  orca.panels.handle('files', async (input, { signal, panel }) => {
+    const { workspaceId, paths, area } = input
+    if (!Array.isArray(paths) || !paths.length || paths.length > 1500) {
+      throw new Error('Выберите файлы.')
+    }
+    for (const path of paths) fileParams({ workspaceId, path })
+    const { root } = await focusedRepo(signal, input)
+    for (const [id, editor] of dirtyEditors) {
+      if (editor.expires < Date.now()) dirtyEditors.delete(id)
+      else if (id !== panel.id && editor.files.some(file => file.root === root && paths.includes(file.path))) {
+        throw conflict('Во вкладке есть черновик. Примените или сбросьте его перед операцией со всем файлом.')
+      }
+    }
+    await changeFiles(root, area, paths, signal)
+    orca.panels.post('index.changed', { workspaceId, root, source: panel.id })
+    return { ok: true }
+  })
+
+  orca.panels.handle('draft.part', ({ revision, offset, part } = {}, { panel }) => {
+    const time = Date.now()
+    for (const [id, upload] of uploads) {
+      if (upload.expires < time) uploads.delete(id)
+    }
+    if (typeof revision !== 'string' || !Number.isInteger(offset) || offset < 0 ||
+        typeof part !== 'string' || !part.length || part.length > 8000) {
+      throw new Error('Некорректный черновик.')
+    }
+    if (offset === 0) uploads.set(panel.id, { revision, text: '', expires: time + 60_000 })
+    const upload = uploads.get(panel.id)
+    if (!upload || upload.revision !== revision || upload.text.length !== offset ||
+        upload.text.length + part.length > maxDraftSize) {
+      uploads.delete(panel.id)
+      throw new Error('Не удалось передать черновик в Git.')
+    }
+    upload.text += part
+    return { ok: true }
+  })
+
+  orca.panels.handle('apply', async (input, { signal, panel }) => {
+    const { path, workspaceId, revision } = fileParams(input)
+    const { root } = await focusedRepo(signal, input)
+    if (typeof revision !== 'string' || !/^[a-f0-9]{64}$/.test(revision)) {
+      throw new Error('Откройте свежий diff.')
+    }
+    const upload = uploads.get(panel.id)
+    uploads.delete(panel.id)
+    const draft = input.draft ?? (upload?.revision === revision &&
+      upload.text.length === input.length && upload.expires >= Date.now() ? upload.text : '')
+    let params
+    try {
+      params = JSON.parse(draft)
+    } catch {
+      throw new Error('Некорректный черновик.')
+    }
+    await applyFile(root, {
+      path, area: input.area, revision, values: params.values, metadata: params.metadata === true,
+      remove: params.remove === true, resolved: params.resolved
+    }, signal)
+    orca.panels.post('index.changed', { workspaceId, root, source: panel.id })
+    return { ok: true }
+  })
+}

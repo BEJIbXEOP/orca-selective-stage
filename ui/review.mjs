@@ -1,0 +1,553 @@
+import { Comparison } from './comparison.mjs'
+import { decide, dirtyDrafts, draftsFor, initialDraft, isDirty, manualEdit, normalize, rows, takeLines } from '../src/draft.mjs'
+
+const ui = Object.fromEntries([...document.querySelectorAll('[id]')].map(node => [node.id, node]))
+const areas = { conflicts: 'Conflicts', unstaged: 'Unstaged', staged: 'Staged', untracked: 'Untracked' }
+const compact = matchMedia('(max-width: 700px)')
+let sidebar = false
+let token
+let queuedSelection
+let draftTimer
+const draftCaches = new Map()
+let drafts = new Map()
+const collapsed = new Set()
+const areaOrder = Object.keys(areas)
+const key = file => file.area + ':' + file.path
+let workspace
+let current
+let review
+let comparison
+let session
+let busy = false
+let pendingLists = 0
+let generation = 0
+let folded = false
+let lastEdit = 0
+let stale = false
+
+function node(tag, className, text) {
+  const item = document.createElement(tag)
+  item.className = className
+  if (text) item.textContent = text
+  return item
+}
+
+function notice(message = '', error = false) {
+  ui.notice.hidden = !message
+  ui.notice.textContent = message
+  ui.notice.classList.toggle('error', error)
+}
+
+function request(method, data = {}) {
+  if (method === 'list') return orca.plugin.request(method, token ? { ...data, token } : data)
+  return orca.plugin.request(method, { workspaceId: workspace.workspaceId, root: workspace.root, ...data })
+}
+
+function reportDrafts() {
+  clearTimeout(draftTimer)
+  const files = Array.from(dirtyDrafts(draftCaches), ({ root, path }) => ({ root, path }))
+  if (files.length) draftTimer = setTimeout(reportDrafts, 30_000)
+  request('drafts', { files }).catch(error => notice(error.message, true))
+}
+
+async function openTab(file) {
+  if (busy) return
+  busy = true
+  notice()
+  renderTree()
+  controls()
+  try {
+    await request('open', { path: file.path, area: file.area })
+    current = file
+  } catch (error) {
+    notice(error.message, true)
+  } finally {
+    busy = false
+    renderTree()
+    controls()
+  }
+}
+
+function switchButton(area, files, bulk = false) {
+  const staged = area === 'staged'
+  const button = node('button', bulk ? 'bulk' : 'switch', staged ? '−' : '+')
+  button.title = (staged ? 'Unstage' : 'Stage') + (bulk ? ' all' : ' · ' + files[0].path)
+  button.setAttribute('aria-label', button.title)
+  button.disabled = busy || files.some(f => f.unsupportedPath)
+  button.onclick = event => {
+    event.preventDefault()
+    event.stopPropagation()
+    changeFiles(area, files)
+  }
+  return button
+}
+
+function folder(parent, id, label, files) {
+  const details = node('details', files ? 'group' : 'folder')
+  details.open = Boolean(ui.filter.value) || !collapsed.has(id)
+  const summary = node('summary', '')
+  summary.append(node('span', 'label', label))
+  if (files) {
+    details.dataset.area = id
+    summary.append(node('small', '', String(files.length)))
+    if (id !== 'conflicts') summary.append(switchButton(id, files, true))
+  }
+  details.ontoggle = () => {
+    if (!details.isConnected || ui.filter.value) return
+    if (details.open) collapsed.delete(id)
+    else collapsed.add(id)
+  }
+  details.append(summary)
+  parent.append(details)
+  return details
+}
+
+function renderTree() {
+  const filter = ui.filter.value.toLowerCase()
+  const focused = document.activeElement?.closest('.file')?.dataset.key
+  const files = workspace.files.filter(f => f.path.toLowerCase().includes(filter))
+  const tree = document.createDocumentFragment()
+  for (const [area, label] of Object.entries(areas)) {
+    const group = files.filter(f => f.area === area)
+    if (!group.length) continue
+    const root = folder(tree, area, label, group)
+    const folders = new Map()
+    for (const file of group) {
+      const parts = file.path.split('/')
+      const name = parts.pop()
+      let parent = root
+      let path = area
+      for (const part of parts) {
+        path += '/' + part
+        if (!folders.has(path)) folders.set(path, folder(parent, path, part))
+        parent = folders.get(path)
+      }
+      const row = node('div', 'file')
+      row.dataset.key = key(file)
+      const active = current && key(file) === key(current)
+      row.classList.toggle('active', Boolean(active))
+      const pick = node('button', 'pick')
+      pick.title = file.unsupportedPath ? 'Имя файла не в UTF-8' : file.path
+      pick.disabled = busy || file.unsupportedPath
+      pick.setAttribute('aria-current', String(Boolean(active)))
+      const kind = node('span', 'kind', file.kind)
+      kind.dataset.kind = file.kind
+      pick.append(kind, node('span', 'label', name))
+      if (drafts.get(key(file))?.dirty) pick.append(node('span', 'dirty', '●'))
+      pick.onclick = () => {
+        if (sidebar) return openTab(file)
+        if (compact.matches) ui.layout.classList.add('collapsed')
+        if (!active) openFile(file)
+      }
+      if (!sidebar) pick.ondblclick = () => ui.layout.classList.add('collapsed')
+      pick.onkeydown = event => {
+        if (event.code === 'Space' && !file.conflict) {
+          event.preventDefault()
+          changeFiles(area, [file])
+        }
+      }
+      row.append(pick)
+      if (!file.conflict) row.append(switchButton(area, [file]))
+      parent.append(row)
+    }
+  }
+  if (!files.length) tree.append(node('small', '', filter ? 'Файлы не найдены' : 'Нет изменений'))
+  if (workspace.total > workspace.files.length) tree.append(node('small', '', 'Показано ' + workspace.files.length + ' из ' + workspace.total))
+  ui.files.replaceChildren(tree)
+  if (focused) [...ui.files.querySelectorAll('.file')].find(row => row.dataset.key === focused)?.firstChild.focus()
+}
+
+function unresolved() {
+  return review.sections.flatMap((s, i) => s.block && !session.draft.decisions[i].done ? [i] : [])
+}
+
+function controls() {
+  ui.refresh.disabled = busy
+  ui.toolbar.hidden = !comparison
+  ui.panes.hidden = !comparison
+  ui.empty.hidden = Boolean(comparison)
+  if (!comparison) return
+  const merge = current.conflict
+  const dirty = session.dirty
+  const remaining = unresolved().length
+  const index = comparison.active
+  const blocks = review.sections.flatMap((s, i) => s.block ? [i] : [])
+  ui.filename.textContent = ui.filename.title = current.path
+  ui.position.textContent = blocks.length ? (blocks.indexOf(index) + 1) + ' / ' + blocks.length : ''
+  ui.summary.textContent = merge ? 'Осталось ' + remaining : dirty ? 'Черновик' : ''
+  ui.summary.title = merge ? 'Примите или отклоните обе стороны каждого конфликта' : ''
+  ui.summary.classList.toggle('warn', merge ? remaining > 0 : dirty)
+  ui.apply.textContent = merge ? 'Решено' : current.area === 'staged' ? 'Убрать из staged' : 'В staged'
+  ui.apply.disabled = busy || stale || (merge ? remaining > 0 : !dirty)
+  ui.undo.disabled = busy || !session.undo.length
+  ui.redo.disabled = busy || !session.redo.length
+  ui.reset.disabled = busy || !(dirty || stale)
+  ui.prev.disabled = ui.next.disabled = !blocks.length
+  ui.close.disabled = busy
+  ui.resolve.hidden = !merge || index < 0
+  ui.resolve.textContent = session.draft.decisions[index]?.done ? '✓ Разобран' : 'Отметить решённым'
+  ui.resolve.setAttribute('aria-pressed', String(Boolean(session.draft.decisions[index]?.done)))
+  ui.selection.hidden = merge || !comparison.selection
+  ui.metadata.disabled = busy
+  ui.resolve.disabled = busy
+  ui.selection.disabled = busy
+  ui.mode.hidden = !review.metadata
+  ui.mode.lastElementChild.textContent = review.metadataLabel
+  ui.metadata.checked = session.draft.metadata
+  ui.fold.setAttribute('aria-pressed', String(folded))
+  ui.panes.inert = busy
+}
+
+function showDraft() {
+  const wasDirty = session.dirty
+  session.dirty = isDirty(review, session.draft)
+  if (session.dirty || session.redo.length || session.undo.length) drafts.set(key(current), session)
+  else drafts.delete(key(current))
+  if (Boolean(wasDirty) !== session.dirty) {
+    reportDrafts()
+    renderTree()
+  }
+  comparison.draw(session.draft, folded)
+  controls()
+}
+
+function update(draft, typing = false) {
+  if (busy) return
+  const now = Date.now()
+  if (!typing || now - lastEdit > 500) {
+    session.undo.push(session.draft)
+    if (session.undo.length > 100) session.undo.shift()
+  }
+  session.redo = []
+  lastEdit = typing ? now : 0
+  session.draft = draft
+  showDraft()
+}
+
+function history(from, to) {
+  if (!session?.[from].length || busy) return
+  lastEdit = 0
+  session[to].push(session.draft)
+  session.draft = session[from].pop()
+  showDraft()
+}
+
+function takeSelection() {
+  const { pane, from, to } = comparison.selection
+  let draft = session.draft
+  for (const [i, section] of review.sections.entries()) {
+    const start = pane.starts[i]
+    if (!section.block || from >= pane.starts[i + 1] || to <= start) continue
+    const selected = pane.values[i]
+    const first = selected.slice(0, Math.max(0, from - start)).split('\n').length - 1
+    const end = rows(selected.slice(0, to - start)).length
+    draft = takeLines(draft, i, normalize(section.right), first, end, pane === comparison.result)
+  }
+  if (draft !== session.draft) update(draft)
+}
+
+const actions = {
+  controls,
+  edit(changes, doc) {
+    const active = session
+    const draft = manualEdit(review.sections, session.draft, changes, doc)
+    // CodeMirror forbids dispatching during its own update listener.
+    queueMicrotask(() => { if (active === session) update(draft, true) })
+  },
+  take(index, revert) {
+    const values = session.draft.values.slice()
+    const block = review.sections[index]
+    values[index] = normalize(revert ? block.result : block.right)
+    comparison.active = index
+    const decisions = session.draft.decisions.slice()
+    decisions[index] = {}
+    update({ ...session.draft, values, decisions })
+  },
+  decide(index, side, accept) {
+    comparison.active = index
+    update(decide(review, session.draft, index, side, accept))
+  }
+}
+
+function jump(direction) {
+  if (!comparison) return
+  const all = review.sections.flatMap((s, i) => s.block ? [i] : [])
+  if (!all.length) return
+  const targets = current.conflict && unresolved().length ? unresolved() : all
+  if (direction < 0) targets.reverse()
+  comparison.jump(targets.find(i => (i - comparison.active) * direction > 0) ?? targets[0])
+  controls()
+}
+
+function clear() {
+  comparison?.destroy()
+  comparison = null
+  session = null
+  lastEdit = 0
+  stale = false
+  controls()
+}
+
+async function openFile(file, message = '') {
+  if (busy) return
+  const id = ++generation
+  clear()
+  current = file
+  notice(message)
+  renderTree()
+  ui.empty.textContent = file ? 'Загрузка…' : workspace.files.length ? 'Выберите файл' : 'Нет изменений'
+  if (!file) {
+    if (compact.matches) ui.layout.classList.remove('collapsed')
+    return
+  }
+  try {
+    const latest = await request('review', { path: file.path, area: file.area })
+    if (id !== generation) return
+    let saved = drafts.get(key(file))
+    if (saved && !saved.dirty && saved.review.revision !== latest?.revision) {
+      drafts.delete(key(file))
+      saved = null
+    }
+    stale = Boolean(saved && saved.review.revision !== latest?.revision)
+    review = saved?.review ?? latest
+    if (!review?.sections) {
+      ui.empty.textContent = review?.message || 'Изменения устарели. Обновите список.'
+      return
+    }
+    session = saved ?? { review, draft: initialDraft(review), undo: [], redo: [] }
+    ui.panes.hidden = false
+    comparison = new Comparison(ui.panes, review, session.draft, actions)
+    showDraft()
+    if (stale) notice('Файл изменился. Скопируйте нужные правки и сбросьте устаревший черновик.', true)
+    const opened = comparison
+    requestAnimationFrame(() => {
+      if (opened === comparison && opened.active >= 0) opened.jump(opened.active)
+    })
+  } catch (error) {
+    if (id === generation) {
+      clear()
+      ui.empty.textContent = error.message
+    }
+  }
+}
+
+async function refresh(target = current, message = '', poll = false) {
+  if (busy) return
+  let id = poll ? generation : ++generation
+  pendingLists++
+  try {
+    const params = poll && workspace
+      ? { ifChanged: { workspaceId: workspace.workspaceId, cwd: workspace.cwd } } : {}
+    const result = await request('list', params)
+    if (!result || id !== generation || busy) return
+    if (poll) id = ++generation
+    if (workspace?.workspaceId !== result.workspaceId || workspace?.root !== result.root) {
+      if (!sidebar) drafts = draftsFor(draftCaches, result)
+      ui.filter.value = ''
+      collapsed.clear()
+      target = result.selection
+    }
+    workspace = result
+    // Keep an externally removed or fully staged draft available for copying.
+    const liveKeys = new Set(workspace.files.map(key))
+    for (const [id, cached] of drafts) {
+      if (liveKeys.has(id)) continue
+      if (cached.dirty) workspace.files.push(cached.review.file)
+      else drafts.delete(id)
+    }
+    workspace.files.sort((a, b) => areaOrder.indexOf(a.area) - areaOrder.indexOf(b.area)
+      || a.path.localeCompare(b.path))
+    ui.repository.hidden = false
+    ui.root.textContent = workspace.root
+    ui.root.title = workspace.terminal ? 'Репозиторий активного терминала' : 'Репозиторий рабочего пространства'
+    ui.cwd.hidden = workspace.cwd === workspace.root
+    ui.cwd.textContent = 'Каталог · ' + workspace.cwd
+    ui.branch.textContent = workspace.branch
+    ui.branch.title = ui.branch.textContent
+    const files = workspace.files.filter(f => !f.unsupportedPath)
+    const found = target && files.find(f => key(f) === key(target))
+    if (sidebar) {
+      current = found
+      notice(message)
+      renderTree()
+      return
+    }
+    if (target?.token && !found) {
+      await openFile(null, 'Выбранного изменения больше нет. Обновите список в боковой панели.')
+      return
+    }
+    if (target?.token) ui.layout.classList.add('collapsed')
+    await openFile(found || files[0], message)
+  } catch (error) {
+    if (id !== generation) return
+    if (sidebar) {
+      ui.repository.hidden = true
+      ui.branch.textContent = ''
+      ui.files.textContent = ''
+      current = null
+      workspace = null
+      notice(error.message, true)
+    } else if (!workspace) {
+      ui.empty.textContent = error.message
+      ui.layout.classList.add('collapsed')
+    } else notice(error.message, true)
+  } finally {
+    pendingLists--
+  }
+}
+
+function following() {
+  const files = workspace.files.filter(f => !f.unsupportedPath)
+  return files[files.indexOf(current) + 1]
+}
+
+async function save(operation, target, message) {
+  if (busy) return
+  let success = false
+  busy = true
+  ++generation
+  renderTree()
+  controls()
+  try {
+    await operation()
+    success = true
+    if (!sidebar) reportDrafts()
+    // The old revision is no longer valid, even if reloading the list fails.
+    clear()
+    ui.empty.textContent = 'Обновление…'
+  } catch (error) {
+    if (error.code === 'conflict' && session) stale = true
+    notice(error.message, true)
+  } finally {
+    busy = false
+    renderTree()
+    controls()
+  }
+  const next = queuedSelection
+  queuedSelection = null
+  if (success || next) await refresh(next ?? target, success ? message : ui.notice.textContent)
+}
+
+async function changeFiles(area, files) {
+  const paths = new Set(files.map(f => f.path))
+  if ([...dirtyDrafts(draftCaches)].some(d => d.root === workspace.root && paths.has(d.path))) {
+    notice('Для файла есть черновик. Примените или сбросьте его перед операцией со всем файлом.', true)
+    return
+  }
+  await save(async () => {
+    await request('files', { area, paths: [...paths] })
+    for (const file of files) drafts.delete(key(file))
+  }, current, area === 'staged' ? 'Изменения убраны из staged.' : 'Изменения добавлены в staged.')
+}
+
+async function apply() {
+  if (ui.apply.disabled || !session) return
+  if ([...dirtyDrafts(draftCaches)].some(d =>
+    d.root === workspace.root && d.session !== session && d.path === current.path)) {
+    notice('Есть черновик этого файла в другой группе или рабочем пространстве. Сбросьте один из двух черновиков.', true)
+    return
+  }
+  const { values, decisions, metadata, remove } = session.draft
+  const common = { path: current.path, area: current.area, revision: review.revision }
+  const draft = JSON.stringify({ values, resolved: decisions.map(d => Boolean(d.done)), metadata, remove })
+  await save(async () => {
+    if (draft.length <= 8000) await request('apply', { ...common, draft })
+    else {
+      for (let offset = 0; offset < draft.length; offset += 8000) {
+        await request('draft.part', { revision: common.revision, offset, part: draft.slice(offset, offset + 8000) })
+      }
+      await request('apply', { ...common, length: draft.length })
+    }
+    drafts.delete(key(current))
+  }, current.conflict ? following() : current, current.conflict ? 'Конфликт решён.' : 'Индекс обновлён.')
+}
+
+ui.tree.onclick = () => ui.layout.classList.toggle('collapsed')
+ui.back.onclick = () => ui.layout.classList.remove('collapsed')
+ui.filter.oninput = () => { if (workspace) renderTree() }
+ui.refresh.onclick = () => refresh()
+ui.apply.onclick = apply
+ui.undo.onclick = () => history('undo', 'redo')
+ui.redo.onclick = () => history('redo', 'undo')
+ui.reset.onclick = () => {
+  if (stale) {
+    drafts.delete(key(current))
+    reportDrafts()
+    refresh()
+  } else update(initialDraft(review))
+}
+ui.metadata.onchange = () => update({ ...session.draft, metadata: ui.metadata.checked })
+ui.selection.onclick = takeSelection
+ui.resolve.onclick = () => {
+  const index = comparison.active
+  const decisions = session.draft.decisions.slice()
+  decisions[index] = { ...decisions[index], done: !decisions[index].done }
+  update({ ...session.draft, decisions })
+}
+ui.prev.onclick = () => jump(-1)
+ui.next.onclick = () => jump(1)
+ui.fold.onclick = () => {
+  folded = !folded
+  comparison.expanded.clear()
+  showDraft()
+}
+ui.close.onclick = () => openFile(following())
+document.addEventListener('keydown', event => {
+  if (!comparison || busy || event.target.matches('input,textarea')) return
+  const mod = event.ctrlKey || event.metaKey
+  if (mod && event.code === 'KeyF' && folded) ui.fold.click()
+  if (event.key === 'F7') jump(event.shiftKey ? -1 : 1)
+  else if (mod && event.key === 'Enter') apply()
+  else if (mod && event.code === 'KeyZ') event.shiftKey ? ui.redo.click() : ui.undo.click()
+  else if (mod && event.code === 'KeyY') ui.redo.click()
+  else return
+  event.preventDefault()
+  event.stopPropagation()
+}, true)
+
+async function start() {
+  // Some Orca builds expose document.get() in both frames. In a panel it
+  // can wait forever because there is no editor document to deliver.
+  sidebar = await orca.plugin.request('surface') === 'panel'
+  if (sidebar) {
+    document.body.classList.add('sidebar')
+    ui.filter.before(ui.notice)
+    ui.files.textContent = 'Чтение изменений…'
+  } else {
+    const doc = await orca.document.get()
+    if (doc.content.text?.startsWith('selective-stage:')) token = doc.content.text
+    window.addEventListener('pagehide', () => {
+      if (workspace) request('drafts', { files: [] }).catch(() => {})
+    })
+    orca.plugin.on('selected', selection => {
+      if (!token || selection.token !== token) return
+      if (busy) queuedSelection = selection
+      else refresh(selection)
+    })
+  }
+  orca.plugin.on('index.changed', ({ workspaceId, root, source }) => {
+    if (workspace?.workspaceId === workspaceId && workspace.root === root && workspace.caller !== source) refresh()
+  })
+  orca.on('workspace.changed', ({ context }) => {
+    if (context?.workspaceId !== workspace?.workspaceId) refresh()
+  })
+  // Changing split focus or running cd doesn't necessarily change the workspace.
+  function checkLocation() {
+    if (pendingLists || busy || document.hidden) return
+    refresh(current, '', true)
+  }
+  window.addEventListener('focus', checkLocation)
+  if (sidebar) {
+    document.addEventListener('visibilitychange', checkLocation)
+    document.documentElement.addEventListener('pointerenter', checkLocation)
+    setInterval(checkLocation, 100)
+  }
+  refresh()
+}
+
+if (window.orca) start().catch(error => {
+  ui.layout.classList.add('collapsed')
+  ui.empty.textContent = error.message
+  notice(error.message, true)
+})
+else ui.empty.textContent = 'Откройте плагин в Orca.'

@@ -1,0 +1,241 @@
+import { Decoration, WidgetType } from '@codemirror/view'
+import { diffWordsWithSpace } from 'diff'
+import { codeEditor, decorationLayer } from '../src/editor.mjs'
+import { normalize, offsets, rows } from '../src/draft.mjs'
+
+const height = 21
+const layout = decorationLayer()
+
+class Space extends WidgetType {
+  constructor(count, expand) {
+    super()
+    this.count = count
+    this.expand = expand
+  }
+  get estimatedHeight() { return this.expand ? height : this.count * height }
+  toDOM() {
+    const element = document.createElement(this.expand ? 'button' : 'div')
+    element.style.height = this.estimatedHeight + 'px'
+    element.className = this.expand ? 'folded' : 'spacer'
+    if (this.expand) {
+      element.textContent = '···  ' + this.count + ' строк  ···'
+      element.onclick = this.expand
+    }
+    return element
+  }
+}
+
+function wordMarks(text, other, start, marks) {
+  if (!text || !other || text === other || text.length + other.length > 12000) return
+  const parts = diffWordsWithSpace(text, other, { maxEditLength: 180 })
+  if (!parts) return
+  for (const part of parts) {
+    if (part.added) continue
+    const end = start + part.value.length
+    if (part.removed && part.value.trim()) marks.push(Decoration.mark({ class: 'word' }).range(start, end))
+    start = end
+  }
+}
+
+function decorate(pane, block, index, info, color, other, expand) {
+  const { view, starts, values, marks } = pane
+  const text = values[index]
+  const start = starts[index]
+  const end = starts[index + 1]
+  const doc = view.state.doc
+  const count = info.counts[pane.key]
+  if (info.fold) {
+    const first = doc.lineAt(start).number + 3
+    const last = first + count - 7
+    marks.push(Decoration.replace({ block: true, widget: new Space(count - 6, expand) })
+      .range(doc.line(first).from, doc.line(last).to))
+    return
+  }
+  if (block) {
+    let pos = start
+    for (const row of rows(text)) {
+      marks.push(Decoration.line({ class: 'marked ' + color }).range(doc.lineAt(pos).from))
+      pos += row.length
+    }
+    wordMarks(text, other, start, marks)
+  }
+  const gap = info.size - count
+  if (gap > 0) {
+    const side = end === doc.length && end > 0 && doc.lineAt(end).length > 0 ? 1 : -1
+    marks.push(Decoration.widget({ block: true, widget: new Space(gap), side }).range(end))
+  }
+}
+
+function arrow(parent, label, title, action, disabled = false) {
+  const button = document.createElement('button')
+  button.textContent = label
+  button.title = title
+  button.setAttribute('aria-label', title)
+  button.disabled = disabled
+  if (label === '×') button.className = 'reject'
+  button.onclick = action
+  parent.append(button)
+}
+
+export class Comparison {
+  constructor(parent, review, draft, actions) {
+    this.parent = parent
+    this.review = review
+    this.actions = actions
+    this.merge = review.file.conflict
+    this.unstage = review.file.area === 'staged'
+    this.panes = []
+    this.rails = []
+    this.expanded = new Set()
+    this.active = review.sections.findIndex(section => section.block)
+    parent.replaceChildren()
+    parent.classList.toggle('merge', this.merge)
+    const columns = this.merge
+      ? [['left', 'Локальная версия'], ['result', 'Результат'], ['right', 'Внешняя версия']]
+      : this.unstage ? [['right', 'HEAD'], ['result', 'Индекс · черновик']]
+        : [['result', 'Индекс · черновик'], ['right', 'Рабочая копия']]
+    for (const [key, label] of columns) {
+      if (this.panes.length) {
+        const rail = document.createElement('div')
+        rail.className = 'rail'
+        const track = document.createElement('div')
+        track.className = 'track'
+        rail.append(track)
+        parent.append(rail)
+        this.rails.push(track)
+      }
+      const node = document.createElement('div')
+      node.className = 'pane ' + key
+      const title = document.createElement('div')
+      title.className = 'title'
+      title.textContent = label
+      const code = document.createElement('div')
+      code.className = 'code'
+      node.append(title, code)
+      parent.append(node)
+      const values = key === 'result' ? draft.values : review.sections.map(s => normalize(s[key]))
+      const pane = codeEditor(code, {
+        text: values.join(''), file: review.file.path, label,
+        readOnly: key !== 'result', extra: [layout.field],
+        onChange: update => {
+          if (!this.updating) actions.edit(update.changes, update.state.doc)
+        }
+      })
+      Object.assign(pane, { key, values, starts: offsets(values) })
+      this.panes.push(pane)
+      if (key === 'result') this.result = pane
+      const scroller = pane.view.scrollDOM
+      scroller.addEventListener('scroll', () => this.scroll(scroller.scrollTop))
+      code.addEventListener('pointerup', () => requestAnimationFrame(() => this.select(pane)))
+      code.addEventListener('keyup', () => this.select(pane))
+    }
+  }
+
+  select(pane) {
+    if (!this.parent.contains(pane.view.dom)) return
+    const { from, to } = pane.view.state.selection.main
+    const start = pane.starts.findIndex((offset, i) =>
+      i < pane.values.length && from >= offset && from < pane.starts[i + 1])
+    if (this.review.sections[start]?.block) this.activate(start)
+    this.selection = from === to ? null : { pane, from, to }
+    this.actions.controls()
+  }
+
+  activate(index) {
+    this.active = index
+    for (const track of this.rails) {
+      for (const join of track.children) join.classList.toggle('active', Number(join.dataset.index) === index)
+    }
+  }
+
+  scroll(top) {
+    // All panes have the same aligned blocks, but the horizontal scrollbar
+    // and EOF line can change the last visible row by a few pixels.
+    top = Math.min(top, ...this.panes.map(({ view }) =>
+      view.scrollDOM.scrollHeight - view.scrollDOM.clientHeight))
+    for (const { view } of this.panes) {
+      const scroller = view.scrollDOM
+      if (Math.abs(scroller.scrollTop - top) > 1) scroller.scrollTop = top
+    }
+    for (const track of this.rails) track.style.transform = 'translateY(-' + top + 'px)'
+  }
+
+  jump(index) {
+    this.activate(index)
+    this.scroll(Math.max(0, this.positions[index] - 84))
+  }
+
+  draw(draft, folded) {
+    this.updating = true
+    this.selection = null
+    const { view } = this.result
+    const text = draft.values.join('')
+    if (view.state.doc.toString() !== text) {
+      view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text } })
+    }
+    this.result.values = draft.values
+    this.result.starts = offsets(draft.values)
+    this.positions = []
+    for (const pane of this.panes) pane.marks = []
+    for (const track of this.rails) track.replaceChildren()
+    let top = 0
+    this.review.sections.forEach((section, i) => {
+      const counts = Object.fromEntries(this.panes.map(p => [p.key, rows(p.values[i]).length]))
+      const size = Math.max(...Object.values(counts))
+      const fold = folded && !section.block && !this.expanded.has(i) && size > 9 &&
+        this.panes.every(p => p.values[i] === draft.values[i] && p.view.state.doc.lineAt(p.starts[i]).from === p.starts[i])
+      const info = { counts, size, fold }
+      this.positions.push(top)
+      const decision = draft.decisions[i]
+      const done = decision.done
+      const before = this.unstage ? section.right : section.result
+      const after = this.unstage ? section.result : section.right
+      const color = this.merge ? (done ? 'done' : 'conflict') :
+        !before ? 'add' : !after ? 'del' : 'change'
+      for (const pane of this.panes) {
+        const other = pane === this.result ? normalize(section.right) : draft.values[i] || normalize(section[pane.key === 'left' ? 'right' : 'left'])
+        decorate(pane, section.block, i, info, color, other, () => {
+          this.expanded.add(i)
+          this.draw(draft, folded)
+        })
+      }
+      if (section.block) {
+        this.rails.forEach((track, rail) => {
+          const left = this.panes[rail]
+          const right = this.panes[rail + 1]
+          const side = left === this.result ? right.key : left.key
+          const join = document.createElement('div')
+          join.className = 'join ' + color
+          join.dataset.index = i
+          join.style.top = top + 'px'
+          join.style.height = Math.max(1, size) * height + 'px'
+          join.style.setProperty('--start', Math.max(2, counts[left.key] * height) + 'px')
+          join.style.setProperty('--end', Math.max(2, counts[right.key] * height) + 'px')
+          const direction = left === this.result ? '«' : '»'
+          if (this.merge) {
+            const name = side === 'left' ? 'локальную версию' : 'внешнюю версию'
+            const locked = Boolean(done || decision[side] !== undefined)
+            arrow(join, decision[side] === true ? '✓' : direction, 'Принять ' + name,
+              () => this.actions.decide(i, side, true), locked)
+            arrow(join, '×', 'Отклонить ' + name, () => this.actions.decide(i, side, false), locked)
+          } else {
+            const equal = draft.values[i] === normalize(section.right)
+            arrow(join, equal ? '↶' : direction, equal ? 'Вернуть блок' : 'Взять блок в черновик',
+              () => this.actions.take(i, equal))
+          }
+          track.append(join)
+        })
+      }
+      top += (fold ? 7 : size) * height
+    })
+    for (const pane of this.panes) layout.set(pane.view, pane.marks)
+    this.activate(this.active)
+    this.scroll(view.scrollDOM.scrollTop)
+    this.updating = false
+  }
+
+  destroy() {
+    for (const pane of this.panes) pane.destroy()
+    this.parent.replaceChildren()
+  }
+}
