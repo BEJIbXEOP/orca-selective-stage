@@ -8,7 +8,7 @@ import { paths as executables } from './paths.mjs'
 
 const run = promisify(execFile)
 const bundled = join(dirname(process.execPath), 'resources', 'bin', 'orca-ide')
-const cli = executables.cli || (existsSync(bundled) ? bundled : 'orca-ide')
+export const cli = executables.cli || (existsSync(bundled) ? bundled : 'orca-ide')
 const shells = new Map()
 
 // The plugin API gives us terminal handles, but only the CLI exposes the

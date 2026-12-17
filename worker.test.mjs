@@ -7,8 +7,10 @@ import { test } from 'node:test'
 import activate from './worker.mjs'
 import { reviewTab } from './review-tab.mjs'
 import { activeHandle } from './terminal.mjs'
+import { floatingEditor } from './floating.mjs'
+import { shortcut } from './shortcut.mjs'
 
-async function setup(t, locate, now) {
+async function setup(t, locate, now, floating) {
   const root = await mkdtemp(join(tmpdir(), 'selective-tab-'))
   t.after(() => rm(root, { force: true, recursive: true }))
   const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8' })
@@ -29,10 +31,10 @@ async function setup(t, locate, now) {
     }
     assert.fail(name)
   } }
-  activate({ host, panels: {
+  activate({ host, settings: { get: async () => floating ? 'floating' : 'tab' }, panels: {
     handle: (name, fn) => handlers.set(name, fn),
     post: (name, data) => events.push({ name, data })
-  } }, locate, now)
+  } }, locate, now, floating)
   const call = (name, data, surface = 'panel') => handlers.get(name)({ workspaceId, root, ...data },
     { panel: { id: surface, surface } })
   return { root, git, opened, events, call, host, workspaceId }
@@ -68,6 +70,21 @@ test('poll skips unchanged trees and samples focus only once when switching', as
   assert.equal(result.root, root)
   assert.ok(result.files.length)
   assert.equal((await call('list')).cwd, cwd)
+})
+
+test('one sidebar request checks focus at 100 ms intervals and returns on the first change', async t => {
+  let samples = 0
+  const { call, root } = await setup(t, async directory => {
+    samples++
+    return samples >= 3 ? join(directory, 'nested') : directory
+  })
+  await mkdir(join(root, 'nested'))
+  const poll = pollInput(await call('list'))
+  const result = await call('list', { ...poll, watch: true })
+  assert.equal(samples, 3)
+  assert.equal(result.cwd, join(root, 'nested'))
+  assert.equal(await call('list', { ...pollInput(result), watch: true }), null)
+  assert.equal(samples, 6)
 })
 
 test('external add and commit refresh both views on the next poll without changing cwd', async t => {
@@ -152,6 +169,135 @@ test('clicks reuse one native editor and deliver the exact area on cold and warm
   assert.deepEqual(opened[1], opened[0])
   assert.deepEqual(events.at(-1), { name: 'selected', data: { ...first.selection, area: 'unstaged' } })
   assert.equal(git('status', '--porcelain', '-uall'), before)
+})
+
+test('only positive writes from the floating editor minimize, after notifying the sidebar', async t => {
+  let count = 0
+  const { call, events, opened, git } = await setup(t, undefined, undefined, {
+    open: async () => ({ panelId: 'editor', token: 'float' }),
+    async minimize() {
+      count++
+      assert.equal(events.at(-1).name, 'index.changed')
+    }
+  })
+  const file = { path: 'file', area: 'unstaged' }
+  assert.equal((await call('open', file)).floating, true)
+  assert.equal(opened.length, 0)
+  assert.equal((await call('list', { token: 'float' }, 'editor')).selection.path, 'file')
+  assert.equal((await call('list', { token: 'other' }, 'editor')).selection, null)
+  const { revision } = await call('review', file, 'editor')
+  const draft = JSON.stringify({ values: ['partial\n'] })
+  await assert.rejects(call('apply', { ...file, revision: '0'.repeat(64), draft }, 'editor'))
+  assert.equal(count, 0)
+  assert.deepEqual(await call('apply', { ...file, revision, draft }, 'editor'), { ok: true })
+  assert.equal(git('show', ':file'), 'partial\n')
+  assert.equal(count, 1)
+  const action = { paths: ['file'], area: 'unstaged' }
+  await call('files', action)
+  await call('files', { ...action, area: 'staged' }, 'editor')
+  assert.equal(count, 1)
+  await call('files', { ...action, area: 'untracked' }, 'editor')
+  assert.equal(count, 2)
+})
+
+test('a failed toggle preserves the Git result and a failed floating open falls back to the project', async t => {
+  let opens = 0
+  let toggles = 0
+  const { call, opened, git } = await setup(t, undefined, undefined, {
+    async open() {
+      if (opens++) throw new Error('unavailable')
+      return { panelId: 'editor', token: 'float' }
+    },
+    async minimize() { toggles++; throw new Error('unavailable') }
+  })
+  const file = { path: 'file', area: 'unstaged' }
+  await call('open', file)
+  const action = { paths: ['file'], area: 'unstaged' }
+  const saved = await call('files', action, 'editor')
+  assert.ok(saved.ok && saved.warning)
+  assert.equal(git('show', ':file'), 'worktree\n')
+  assert.ok((await call('open', { ...file, area: 'staged' })).fallback)
+  assert.equal(opened[0].path, '.git/Review.selective-stage')
+  await call('files', { ...action, area: 'staged' }, 'editor')
+  await call('files', { ...action, area: 'untracked' }, 'editor')
+  assert.equal(toggles, 1)
+})
+
+test('an empty overlay needs a visible matching document and only its temporary page is closed', async t => {
+  const { root } = await setup(t)
+  const calls = []
+  let ready
+  let opened = 0
+  const panel = { surface: 'editor', id: 'editor' }
+  const orca = {
+    host: { call: async () => {} },
+    panels: {
+      handle: (_, fn) => { ready = fn },
+      post(_, check) {
+        ready({ ...check, token: 'wrong' }, { panel })
+        ready(check, { panel: { ...panel, surface: 'panel' } })
+        if (opened === 2) ready(check, { panel })
+      }
+    }
+  }
+  const view = floatingEditor(orca, async args => {
+    calls.push(args)
+    if (args[0] === 'file') {
+      opened++
+      return { opened: true, worktree: 'global-floating-terminal' }
+    }
+    return { browserPageId: 'temporary' }
+  }, root, 15)
+  const editor = await view.open()
+  assert.notEqual(editor.token, (await reviewTab(root)).token)
+  assert.equal(editor.panelId, 'editor')
+  assert.deepEqual(calls.map(args => args[1]), ['open', 'create', 'open', 'close'])
+  assert.ok(calls.every(args => args.includes('id:global-floating-terminal')))
+  assert.equal(calls[1].at(-1), 'about:blank')
+  assert.deepEqual(calls[3].slice(-2), ['--page', 'temporary'])
+})
+
+test('a configured chord is sent only to a single visible Orca window with the same focused diff', async () => {
+  const settings = { diffTarget: 'floating', autoMinimize: true, minimizeShortcut: 'ctrl + Shift + f8' }
+  let ready
+  let focused = false
+  const panel = { surface: 'editor', id: 'editor' }
+  const orca = {
+    settings: { get: async () => settings },
+    panels: {
+      handle: (_, fn) => { ready = fn },
+      post(_, check) {
+        assert.ok(check.focused)
+        ready(check, { panel: { ...panel, id: 'other' } })
+        if (focused) ready(check, { panel })
+      }
+    }
+  }
+  const sent = []
+  const app = { pid: 123 }
+  const windows = [{ index: 0, app, isMinimized: false, isOffscreen: false }]
+  const view = floatingEditor(orca, async args => {
+    if (args[0] === 'status') return { app }
+    if (args[1] === 'list-windows') return { windows }
+    sent.push(args)
+  })
+  const editor = { panelId: 'editor', token: 'test' }
+  await view.minimize(editor)
+  focused = true
+  settings.autoMinimize = false
+  await view.minimize(editor)
+  settings.autoMinimize = true
+  windows.push({ index: 1, app })
+  await assert.rejects(view.minimize(editor))
+  windows.pop()
+  assert.equal(sent.length, 0)
+  await view.minimize(editor)
+  assert.deepEqual(sent, [['computer', 'hotkey', '--app', 'pid:123', '--window-index', '0',
+    '--key', 'Ctrl+Shift+F8', '--no-screenshot']])
+  assert.equal(shortcut('Ctrl+Alt+A'), 'Ctrl+Alt+A')
+  for (const invalid of ['a', '--restore-window', 'Ctrl++A', 'Alt+Alt+A', 'Ctrl+X Ctrl+V', 'Ctrl+']) {
+    assert.equal(shortcut(invalid), null)
+  }
 })
 
 test('refuses stale workspace, invalid input and failed editor opens without broadcasting', async t => {

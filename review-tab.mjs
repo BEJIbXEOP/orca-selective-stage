@@ -5,7 +5,7 @@ import { join } from 'node:path'
 // editor.open needs a real workspace-relative document. Keep the selection and
 // all Git content in memory. The opaque ID distinguishes this editor from tabs
 // created manually and from background editors belonging to other worktrees.
-export async function reviewTab(directory) {
+export async function reviewTab(directory, floating = false) {
   let folder = '.git'
   const gitDir = await lstat(join(directory, folder)).catch(error => {
     if (error.code !== 'ENOENT') throw error
@@ -26,7 +26,7 @@ export async function reviewTab(directory) {
       }
     }
   }
-  const path = folder + '/Review.selective-stage'
+  const path = folder + (floating ? '/Floating.selective-stage' : '/Review.selective-stage')
   const file = join(directory, path)
   let token = 'selective-stage:' + randomUUID()
   try {

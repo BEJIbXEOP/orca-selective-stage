@@ -1,8 +1,10 @@
 import { createHash } from 'node:crypto'
 import { isAbsolute, join } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
 import { applyFile, changeFiles, conflict, fileStamp, gitStamp, listFiles, repoBranch, repoGitDir, repoRoot, reviewFile } from './git.mjs'
 import { reviewTab } from './review-tab.mjs'
 import { terminalDirectory } from './terminal.mjs'
+import { floatingEditor } from './floating.mjs'
 
 const maxDraftSize = 950_000
 const statusInterval = 1500
@@ -17,10 +19,11 @@ function fileParams(input) {
   return input
 }
 
-export default function activate(orca, locate = terminalDirectory, now = Date.now) {
+export default function activate(orca, locate = terminalDirectory, now = Date.now, floating = floatingEditor(orca)) {
   const uploads = new Map()
   const selections = new Map()
   const dirtyEditors = new Map()
+  let floatingView
   let snapshot
 
   async function location(signal, expectedId) {
@@ -59,7 +62,7 @@ export default function activate(orca, locate = terminalDirectory, now = Date.no
 
   orca.panels.handle('surface', (_input, { panel }) => panel.surface)
   orca.panels.handle('location', (_input, { signal }) => location(signal))
-  orca.panels.handle('list', async (input, { signal, panel }) => {
+  async function list(input, { signal, panel }) {
     const active = await location(signal)
     const { workspaceId, cwd, terminal } = active
     const previous = input?.ifChanged
@@ -89,6 +92,18 @@ export default function activate(orca, locate = terminalDirectory, now = Date.no
     const selection = selected?.root === root && (panel.surface === 'panel' || input?.token === selected.token)
       ? selected : null
     return { workspaceId, cwd, terminal, root, branch, ...listing, treeId, gitState, reviewChanged, selection, caller: panel.id }
+  }
+
+  orca.panels.handle('list', async (input, context) => {
+    // Orca shares 120 panel calls per 10 s across the tree, settings and editors.
+    // Sample at 100 ms inside a single request and return on the first change.
+    const watch = context.panel.surface === 'panel' && input?.watch && input.ifChanged && !input.force
+    for (let attempt = 0; ; attempt++) {
+      const start = Date.now()
+      const result = await list(input, context)
+      if (result || !watch || attempt === 2) return result
+      await delay(Math.max(0, 100 - (Date.now() - start)), undefined, { signal: context.signal })
+    }
   })
 
   orca.panels.handle('open', async (input, { signal, panel }) => {
@@ -97,13 +112,33 @@ export default function activate(orca, locate = terminalDirectory, now = Date.no
       throw new Error('Выберите файл в боковой панели.')
     }
     const { directory, root } = await focusedRepo(signal, input)
+    let fallback
+    floatingView = undefined
+    if (await orca.settings.get('diffTarget') !== 'tab') {
+      let editor
+      try {
+        editor = await floating.open(signal)
+      } catch {
+        signal?.throwIfAborted()
+        fallback = 'Плавающий diff недоступен. Открыта вкладка проекта.'
+      }
+      // CLI startup can cross a workspace or terminal switch.
+      await focusedRepo(signal, input)
+      if (editor) {
+        floatingView = { ...editor, workspaceId, root }
+        const selection = { workspaceId, root, token: editor.token, path, area, floating: true }
+        selections.set(workspaceId, selection)
+        orca.panels.post('selected', selection, { panel: editor.panelId })
+        return { ok: true, floating: true }
+      }
+    }
     const tab = await reviewTab(directory)
     await orca.host.call('editor.open', { workspaceId, path: tab.path }, { signal })
     // A cold editor reads this on its first list. A reused tab hears the event.
     const selection = { workspaceId, root, token: tab.token, path, area }
     selections.set(workspaceId, selection)
     orca.panels.post('selected', selection)
-    return { ok: true }
+    return fallback ? { ok: true, fallback } : { ok: true }
   })
 
   // Protect in-memory edits from whole-file actions in another frame. Expire
@@ -121,6 +156,21 @@ export default function activate(orca, locate = terminalDirectory, now = Date.no
     return reviewFile(root, path, signal, input.area)
   })
 
+  async function indexChanged({ workspaceId, root, area }, panel, signal) {
+    orca.panels.post('index.changed', { workspaceId, root, source: panel.id })
+    const view = floatingView
+    if (area !== 'staged' && panel.surface === 'editor' && view?.panelId === panel.id &&
+        view.workspaceId === workspaceId && view.root === root) {
+      try {
+        await floating.minimize(view, signal)
+      } catch {
+        // The index write succeeded even when Orca could not deliver the shortcut.
+        return { ok: true, warning: 'Индекс обновлён. Не удалось свернуть окно. Проверьте сочетание в настройках ⚙.' }
+      }
+    }
+    return { ok: true }
+  }
+
   orca.panels.handle('files', async (input, { signal, panel }) => {
     const { workspaceId, paths, area } = input
     if (!Array.isArray(paths) || !paths.length || paths.length > 1500) {
@@ -135,8 +185,7 @@ export default function activate(orca, locate = terminalDirectory, now = Date.no
       }
     }
     await changeFiles(root, area, paths, signal)
-    orca.panels.post('index.changed', { workspaceId, root, source: panel.id })
-    return { ok: true }
+    return indexChanged(input, panel, signal)
   })
 
   orca.panels.handle('draft.part', ({ revision, offset, part } = {}, { panel }) => {
@@ -160,7 +209,7 @@ export default function activate(orca, locate = terminalDirectory, now = Date.no
   })
 
   orca.panels.handle('apply', async (input, { signal, panel }) => {
-    const { path, workspaceId, revision } = fileParams(input)
+    const { path, revision } = fileParams(input)
     const { root } = await focusedRepo(signal, input)
     if (typeof revision !== 'string' || !/^[a-f0-9]{64}$/.test(revision)) {
       throw new Error('Откройте свежий diff.')
@@ -179,7 +228,6 @@ export default function activate(orca, locate = terminalDirectory, now = Date.no
       path, area: input.area, revision, values: params.values, metadata: params.metadata === true,
       remove: params.remove === true, resolved: params.resolved
     }, signal)
-    orca.panels.post('index.changed', { workspaceId, root, source: panel.id })
-    return { ok: true }
+    return indexChanged(input, panel, signal)
   })
 }

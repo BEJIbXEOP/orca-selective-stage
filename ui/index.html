@@ -13,8 +13,16 @@
     <strong>Selective Stage</strong>
     <span id="branch"></span>
     <div class="grow"></div>
+    <button id="options" title="Настройки Selective Stage" aria-label="Настройки Selective Stage" aria-haspopup="dialog" disabled>⚙</button>
     <button id="refresh" title="Обновить изменения" aria-label="Обновить">↻</button>
   </header>
+  <dialog id="preferences" aria-labelledby="prefsTitle">
+    <div class="bar"><strong id="prefsTitle">Настройки</strong><span class="grow"></span>
+      <button id="dismiss" aria-label="Закрыть настройки">×</button>
+    </div>
+    <div id="fields"></div>
+    <div id="saveStatus" role="status"></div>
+  </dialog>
   <div id="repository" hidden>
     <div id="root"></div>
     <div id="cwd" hidden></div>

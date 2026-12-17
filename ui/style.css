@@ -43,6 +43,23 @@ header, .bar, #mode, .title, .file, summary { display: flex; align-items: center
 header, .bar, #mode { padding: 5px 9px; border-bottom: 1px solid var(--border); }
 header { background: var(--card); gap: 9px; }
 header strong { flex-shrink: 0; }
+#preferences {
+  color: var(--fg); background: var(--card); padding: 0;
+  width: min(335px, 96vw); max-height: 94vh; overflow: auto;
+  border: 1px solid var(--border); border-radius: 7px; box-shadow: 0 8px 24px #0005;
+}
+#preferences::backdrop { background: #0005; }
+#preferences .bar { position: sticky; top: 0; background: var(--card); }
+#dismiss { font-size: 17px; }
+#fields { display: grid; gap: 12px; padding: 12px; }
+#fields label { display: grid; gap: 4px; min-width: 0; }
+#fields label:has([type=checkbox]) { grid-template-columns: auto 1fr; align-items: start; }
+#fields :is(select, input[type=text]) {
+  width: 100%; font: inherit; color: var(--fg); background: var(--bg);
+  border: 1px solid var(--border); border-radius: 4px; padding: 6px;
+}
+#saveStatus { padding: 0 12px 12px; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+#saveStatus.error { color: var(--minus); }
 #repository {
   padding: 5px 10px; border-bottom: 1px solid var(--border);
   font: 12px/1.5 ui-monospace, monospace; overflow-wrap: anywhere;

@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "selective-stage",
   "name": "Selective Stage",
-  "version": "2.2.0",
+  "version": "2.3.0",
   "description": "Review local Git changes side by side, stage individual lines and resolve conflicts in a three-way editor.",
   "engines": {
     "orca": ">=1.4.309"
@@ -22,6 +22,37 @@
   ],
   "contributes": {
     "settings": [
+      {
+        "key": "diffTarget",
+        "title": "Открывать diff",
+        "type": "string",
+        "default": "floating",
+        "enum": [
+          "floating",
+          "tab"
+        ],
+        "enumLabels": [
+          "Плавающее пространство",
+          "Вкладка проекта"
+        ],
+        "description": "Для плавающего режима нужна локальная Orca. Если он недоступен, diff откроется во вкладке проекта."
+      },
+      {
+        "key": "autoMinimize",
+        "title": "Свернуть после добавления в Staged",
+        "type": "boolean",
+        "default": true,
+        "description": "Только для плавающего diff в фокусе. При ошибке и при удалении из Staged окно остаётся открытым."
+      },
+      {
+        "key": "minimizeShortcut",
+        "title": "Сочетание для сворачивания",
+        "type": "string",
+        "default": "Ctrl+Alt+A",
+        "placeholder": "Ctrl+Alt+A",
+        "maxLength": 48,
+        "description": "Укажите сочетание из настроек Orca для сворачивания или переключения плавающего пространства. Плагин отправляет его через Orca CLI. Другое сочетание выполнит другую команду."
+      },
       {
         "key": "fontFamily",
         "title": "Шрифт кода",

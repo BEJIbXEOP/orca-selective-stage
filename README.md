@@ -7,7 +7,9 @@ Requires Orca 1.4.309 or later. In **Settings → Plugins**, search the Communit
 ## Prepare a commit
 
 Open a **local** Git workspace. In the right sidebar, select **Selective Stage**
-and click a changed file. A reusable tab shows the diff. The interface is in Russian.
+and click a changed file. The diff opens over your terminals in Orca's floating
+workspace by default. Its file tree starts collapsed. Use **☰** to show it.
+The interface is in Russian.
 
 ![Preparing a change](images/review.png)
 
@@ -26,6 +28,23 @@ and click a changed file. A reusable tab shows the diff. The interface is in Rus
   An external change keeps a stale draft available to copy and blocks applying
   it until you reset the draft. Text diffs require UTF-8.
   The list shows up to 1,500 entries. Large and binary files support whole-file staging.
+
+## Floating workspace
+
+Open **⚙** next to refresh in the sidebar or diff. **Открывать diff** switches
+between the floating workspace and a project tab. Floating mode uses the local
+Orca CLI and expects the default home directory. If the editor does not respond,
+the plugin tries a project tab. An empty floating workspace in Orca 1.4.311 may
+briefly show a temporary about:blank tab.
+
+Successful staging refreshes the sidebar and minimizes the focused floating
+diff. Unstaging leaves it open. Uncheck **Свернуть после добавления в Staged**
+to disable this behavior. **Сочетание для сворачивания** defaults to Ctrl+Alt+A.
+Set it to your actual Orca minimize or toggle shortcut. This sends the specified
+chord via local `orca-ide computer hotkey` and does not change Orca keybindings.
+A different binding can trigger a different action. The plugin checks for one
+visible Orca window and editor focus. If keyboard control is unavailable,
+minimize manually.
 
 ## Fonts
 
@@ -53,7 +72,8 @@ This **trusted worker runs with your user account's permissions**. Review the
 source before approval. It needs Git on PATH. It reads workspace metadata,
 opens an editor tab and invokes local Git commands. The tab uses an identifier
 in `.git/Review.selective-stage` or an ignored `.orca-selective-stage/` folder
-for linked worktrees and nested workspace folders.
+for linked worktrees and nested workspace folders. Floating mode uses
+`Floating.selective-stage` in the corresponding subdirectory of your home directory.
 
 On Linux the sidebar follows the focused terminal. It uses ps and /proc to
 match Orca terminal handles to local shell processes and read their working

@@ -1,5 +1,6 @@
 import { Comparison } from './comparison.mjs'
 import { followTypography } from './typography.mjs'
+import { preferences } from './preferences.mjs'
 import { decide, dirtyDrafts, draftsFor, initialDraft, isDirty, manualEdit, normalize, rows, takeLines } from '../src/draft.mjs'
 
 const ui = Object.fromEntries([...document.querySelectorAll('[id]')].map(node => [node.id, node]))
@@ -72,7 +73,8 @@ async function openTab(file) {
   renderTree()
   controls()
   try {
-    await request('open', { path: file.path, area: file.area })
+    const result = await request('open', { path: file.path, area: file.area })
+    if (result.fallback) notice(result.fallback)
     current = file
   } catch (error) {
     notice(error.message, true)
@@ -383,6 +385,7 @@ async function refresh(target = current, message = '', poll = false, force = fal
     if (poll && workspace) {
       const { workspaceId, cwd, treeId, gitState } = workspace
       params.ifChanged = { workspaceId, cwd, treeId, gitState }
+      if (sidebar) params.watch = true
       if (force) params.force = true
       if (!sidebar && current) {
         params.ifChanged.current = { path: current.path, area: current.area, stamp: currentStamp }
@@ -470,7 +473,8 @@ async function save(operation, target, message) {
   renderTree()
   controls()
   try {
-    await operation()
+    const result = await operation()
+    if (result?.warning) message = result.warning
     success = true
     if (!sidebar) reportDrafts()
     // The old revision is no longer valid, even if reloading the list fails.
@@ -496,8 +500,9 @@ async function changeFiles(area, files) {
     return
   }
   await save(async () => {
-    await request('files', { area, paths: [...paths] })
+    const result = await request('files', { area, paths: [...paths] })
     for (const file of files) drafts.delete(key(file))
+    return result
   }, current, area === 'staged' ? 'Изменения убраны из staged.' : 'Изменения добавлены в staged.')
 }
 
@@ -512,14 +517,15 @@ async function apply() {
   const common = { path: current.path, area: current.area, revision: review.revision }
   const draft = JSON.stringify({ values, resolved: decisions.map(d => Boolean(d.done)), metadata, remove })
   await save(async () => {
-    if (draft.length <= 8000) await request('apply', { ...common, draft })
-    else {
+    const small = draft.length <= 8000
+    if (!small) {
       for (let offset = 0; offset < draft.length; offset += 8000) {
         await request('draft.part', { revision: common.revision, offset, part: draft.slice(offset, offset + 8000) })
       }
-      await request('apply', { ...common, length: draft.length })
     }
+    const result = await request('apply', small ? { ...common, draft } : { ...common, length: draft.length })
     drafts.delete(key(current))
+    return result
   }, current.conflict ? following() : current, current.conflict ? 'Конфликт решён.' : 'Индекс обновлён.')
 }
 
@@ -554,7 +560,7 @@ ui.fold.onclick = () => {
 }
 ui.close.onclick = () => openFile(following())
 document.addEventListener('keydown', event => {
-  if (!comparison || busy || event.target.matches('input,textarea')) return
+  if (!comparison || busy || ui.preferences.open || event.target.matches('input,textarea,select')) return
   const mod = event.ctrlKey || event.metaKey
   if (mod && event.code === 'KeyF' && folded) ui.fold.click()
   if (event.key === 'F7') jump(event.shiftKey ? -1 : 1)
@@ -570,6 +576,7 @@ async function start() {
   // Some Orca builds expose document.get() in both frames. In a panel it
   // can wait forever because there is no editor document to deliver.
   sidebar = await orca.plugin.request('surface') === 'panel'
+  if (orca.settings) preferences(orca.settings, ui)
   followTypography(orca, applyFont)
   if (sidebar) {
     document.body.classList.add('sidebar')
@@ -578,6 +585,11 @@ async function start() {
   } else {
     const doc = await orca.document.get()
     if (doc.content.text?.startsWith('selective-stage:')) token = doc.content.text
+    orca.plugin.on('floating.check', ({ id, token: expected, focused }) => {
+      if (token !== expected || !token || document.hidden) return
+      if (focused && (!document.hasFocus() || queuedSelection || ui.preferences.open || !busy)) return
+      return orca.plugin.request('floating.ready', { id, token }).catch(() => {})
+    })
     window.addEventListener('pagehide', () => {
       if (workspace) request('drafts', { files: [] }).catch(() => {})
     })
@@ -595,7 +607,7 @@ async function start() {
   })
   // Changing split focus or running cd doesn't necessarily change the workspace.
   function poll(force = false) {
-    if (pendingLists || pendingReviews || busy || document.hidden) return
+    if (pendingLists || pendingReviews || busy || document.hidden || ui.preferences.open) return
     refresh(current, '', true, force)
   }
   window.addEventListener('focus', () => poll(true))
