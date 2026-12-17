@@ -27,6 +27,18 @@ and click a changed file. A reusable tab shows the diff. The interface is in Rus
   it until you reset the draft. Text diffs require UTF-8.
   The list shows up to 1,500 entries. Large and binary files support whole-file staging.
 
+## Fonts
+
+Diff and merge views follow the Orca editor's font, size, zoom and weight,
+including when using Darcula Solid. Open **Settings → Plugins → Selective Stage**
+to override these defaults. The plugin uses `settings:own` for its preferences.
+
+Enter an installed font name under **Шрифт кода** or leave it blank to follow
+Orca. Choose **Размер шрифта** (8–32 px) and **Насыщенность шрифта** (100–900)
+independently. **Как в Orca** restores inheritance. Enable **Использовать шрифт
+кода в дереве файлов** to use the same font in both file trees. Changes apply
+to open views without reloading the plugin.
+
 ## Resolve a conflict
 
 Open a file in **Conflicts**. The local and incoming versions surround the

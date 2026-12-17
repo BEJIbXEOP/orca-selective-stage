@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "selective-stage",
   "name": "Selective Stage",
-  "version": "2.1.1",
+  "version": "2.2.0",
   "description": "Review local Git changes side by side, stage individual lines and resolve conflicts in a three-way editor.",
   "engines": {
     "orca": ">=1.4.309"
@@ -15,9 +15,122 @@
     },
     {
       "kind": "workspace:write"
+    },
+    {
+      "kind": "settings:own"
     }
   ],
   "contributes": {
+    "settings": [
+      {
+        "key": "fontFamily",
+        "title": "Шрифт кода",
+        "type": "string",
+        "default": "",
+        "placeholder": "Как в редакторе Orca",
+        "maxLength": 120,
+        "description": "Название установленного шрифта, например JetBrains Mono. Оставьте поле пустым для шрифта Orca."
+      },
+      {
+        "key": "fontSize",
+        "title": "Размер шрифта",
+        "type": "integer",
+        "default": 0,
+        "enum": [
+          0,
+          8,
+          9,
+          10,
+          11,
+          12,
+          13,
+          14,
+          15,
+          16,
+          17,
+          18,
+          19,
+          20,
+          21,
+          22,
+          23,
+          24,
+          25,
+          26,
+          27,
+          28,
+          29,
+          30,
+          31,
+          32
+        ],
+        "enumLabels": [
+          "Как в Orca",
+          "8 px",
+          "9 px",
+          "10 px",
+          "11 px",
+          "12 px",
+          "13 px",
+          "14 px",
+          "15 px",
+          "16 px",
+          "17 px",
+          "18 px",
+          "19 px",
+          "20 px",
+          "21 px",
+          "22 px",
+          "23 px",
+          "24 px",
+          "25 px",
+          "26 px",
+          "27 px",
+          "28 px",
+          "29 px",
+          "30 px",
+          "31 px",
+          "32 px"
+        ]
+      },
+      {
+        "key": "fontWeight",
+        "title": "Насыщенность шрифта",
+        "type": "integer",
+        "default": 0,
+        "enum": [
+          0,
+          100,
+          200,
+          300,
+          400,
+          500,
+          600,
+          700,
+          800,
+          900
+        ],
+        "enumLabels": [
+          "Как в Orca",
+          "100 · Тонкий",
+          "200 · Сверхлёгкий",
+          "300 · Лёгкий",
+          "400 · Обычный",
+          "500 · Средний",
+          "600 · Полужирный",
+          "700 · Жирный",
+          "800 · Сверхжирный",
+          "900 · Чёрный"
+        ]
+      },
+      {
+        "key": "treeFont",
+        "title": "Использовать шрифт кода в дереве файлов",
+        "type": "boolean",
+        "default": false,
+        "description": "Применить те же параметры в боковой панели и в дереве внутри вкладки."
+      }
+    ],
     "panels": [
       {
         "id": "files",

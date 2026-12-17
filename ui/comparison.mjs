@@ -3,16 +3,16 @@ import { diffWordsWithSpace } from 'diff'
 import { codeEditor, decorationLayer } from '../src/editor.mjs'
 import { normalize, offsets, rows } from '../src/draft.mjs'
 
-const height = 21
 const layout = decorationLayer()
 
 class Space extends WidgetType {
-  constructor(count, expand) {
+  constructor(count, height, expand) {
     super()
     this.count = count
+    this.height = height
     this.expand = expand
   }
-  get estimatedHeight() { return this.expand ? height : this.count * height }
+  get estimatedHeight() { return (this.expand ? 1 : this.count) * this.height }
   toDOM() {
     const element = document.createElement(this.expand ? 'button' : 'div')
     element.style.height = this.estimatedHeight + 'px'
@@ -47,7 +47,7 @@ function decorate(pane, block, index, info, color, other, expand) {
   if (info.fold) {
     const first = doc.lineAt(start).number + 3
     const last = first + count - 7
-    marks.push(Decoration.replace({ block: true, widget: new Space(count - 6, expand) })
+    marks.push(Decoration.replace({ block: true, widget: new Space(count - 6, info.height, expand) })
       .range(doc.line(first).from, doc.line(last).to))
     return
   }
@@ -62,7 +62,7 @@ function decorate(pane, block, index, info, color, other, expand) {
   const gap = info.size - count
   if (gap > 0) {
     const side = end === doc.length && end > 0 && doc.lineAt(end).length > 0 ? 1 : -1
-    marks.push(Decoration.widget({ block: true, widget: new Space(gap), side }).range(end))
+    marks.push(Decoration.widget({ block: true, widget: new Space(gap, info.height), side }).range(end))
   }
 }
 
@@ -78,7 +78,8 @@ function arrow(parent, label, title, action, disabled = false) {
 }
 
 export class Comparison {
-  constructor(parent, review, draft, actions) {
+  constructor(parent, review, draft, actions, height) {
+    this.height = height
     this.parent = parent
     this.review = review
     this.actions = actions
@@ -162,10 +163,25 @@ export class Comparison {
 
   jump(index) {
     this.activate(index)
-    this.scroll(Math.max(0, this.positions[index] - 84))
+    this.scroll(Math.max(0, this.positions[index] - 4 * this.height))
+  }
+
+  reflow(height, draft, folded) {
+    const row = this.result.view.scrollDOM.scrollTop / this.height
+    if (this.height !== height) {
+      this.height = height
+      const selection = this.selection
+      this.draw(draft, folded)
+      this.selection = selection
+    }
+    for (const { view } of this.panes) view.requestMeasure()
+    requestAnimationFrame(() => {
+      if (this.parent.contains(this.result.view.dom)) this.scroll(row * this.height)
+    })
   }
 
   draw(draft, folded) {
+    const height = this.height
     this.updating = true
     this.selection = null
     const { view } = this.result
@@ -180,11 +196,17 @@ export class Comparison {
     for (const track of this.rails) track.replaceChildren()
     let top = 0
     this.review.sections.forEach((section, i) => {
-      const counts = Object.fromEntries(this.panes.map(p => [p.key, rows(p.values[i]).length]))
+      // Typing into an empty block can join it to the next section. A shared
+      // physical line must only contribute once to the height of the diff.
+      const counts = Object.fromEntries(this.panes.map(p => {
+        const start = p.starts[i]
+        const continued = p.values[i] && p.view.state.doc.lineAt(start).from !== start
+        return [p.key, rows(p.values[i]).length - (continued ? 1 : 0)]
+      }))
       const size = Math.max(...Object.values(counts))
       const fold = folded && !section.block && !this.expanded.has(i) && size > 9 &&
         this.panes.every(p => p.values[i] === draft.values[i] && p.view.state.doc.lineAt(p.starts[i]).from === p.starts[i])
-      const info = { counts, size, fold }
+      const info = { counts, size, fold, height }
       this.positions.push(top)
       const decision = draft.decisions[i]
       const done = decision.done

@@ -1,0 +1,57 @@
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import test from 'node:test'
+import { followTypography, typography } from './ui/typography.mjs'
+
+const editor = { cssFontFamily: '"Example Mono", monospace', fontSize: 16, fontWeight: '550', lineHeight: 24 }
+const manifest = JSON.parse(readFileSync(new URL('./orca-plugin.json', import.meta.url), 'utf8'))
+const defaults = Object.fromEntries(manifest.contributes.settings.map(item => [item.key, item.default]))
+
+test('default settings follow Orca, including variable font weights and zoom', () => {
+  assert.deepEqual(typography(editor, defaults), {
+    family: editor.cssFontFamily, size: 16, weight: 550, height: 24, treeFont: false
+  })
+  assert.equal(typography({ ...editor, fontSize: 26, lineHeight: 0 }, defaults).height, 42)
+  assert.equal(typography().height, 21)
+})
+
+test('each override works independently and preserves the Orca fallback stack', () => {
+  assert.deepEqual(typography(editor, { ...defaults, fontSize: 20 }), {
+    family: editor.cssFontFamily, size: 20, height: 30, weight: 550, treeFont: false
+  })
+  const custom = { fontFamily: ' JetBrains Mono ', fontWeight: 700, treeFont: true }
+  assert.deepEqual(typography(editor, custom), {
+    family: '"JetBrains Mono", ' + editor.cssFontFamily, size: 16, height: 24, weight: 700, treeFont: true
+  })
+  assert.equal(typography(editor, { fontFamily: '   ', fontSize: 999 }).size, 16)
+  assert.equal(typography(editor, { fontSize: 8 }).height, 16)
+})
+
+test('live settings and editor events beat late initial reads and allow a reset', async () => {
+  const initialEditor = Promise.withResolvers()
+  const initialSettings = Promise.withResolvers()
+  let changeEditor, changeSettings, font
+  const orca = {
+    host: { has: () => true, call: () => initialEditor.promise },
+    settings: { get: () => initialSettings.promise, onDidChange: fn => { changeSettings = fn } },
+    on(name, fn) {
+      assert.equal(name, 'editor.typography.changed')
+      changeEditor = fn
+    }
+  }
+  followTypography(orca, value => { font = value })
+  changeEditor(editor)
+  orca.settings.get = async () => ({ fontSize: 18 })
+  await changeSettings()
+  initialEditor.resolve({ fontSize: 13 })
+  initialSettings.resolve(defaults)
+  await Promise.resolve()
+  assert.equal(font.size, 18)
+  assert.equal(font.height, 27)
+  changeEditor({ ...editor, fontWeight: 'normal' })
+  assert.equal(font.weight, 400)
+  assert.equal(font.size, 18)
+  orca.settings.get = async () => defaults
+  await changeSettings()
+  assert.equal(font.size, 16)
+})

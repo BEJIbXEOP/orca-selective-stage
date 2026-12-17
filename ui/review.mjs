@@ -1,8 +1,9 @@
 import { Comparison } from './comparison.mjs'
+import { followTypography } from './typography.mjs'
 import { decide, dirtyDrafts, draftsFor, initialDraft, isDirty, manualEdit, normalize, rows, takeLines } from '../src/draft.mjs'
 
 const ui = Object.fromEntries([...document.querySelectorAll('[id]')].map(node => [node.id, node]))
-const areas = { conflicts: 'Conflicts', unstaged: 'Unstaged', staged: 'Staged', untracked: 'Untracked' }
+const areas = { staged: 'Staged', unstaged: 'Unstaged', untracked: 'Untracked', conflicts: 'Conflicts' }
 const compact = matchMedia('(max-width: 700px)')
 let sidebar = false
 let token
@@ -26,6 +27,18 @@ let generation = 0
 let folded = false
 let lastEdit = 0
 let stale = false
+let lineHeight
+
+function applyFont({ family, size, weight, height, treeFont }) {
+  const style = document.body.style
+  document.body.classList.toggle('tree-font', treeFont)
+  style.setProperty('--code-family', family)
+  style.setProperty('--code-size', size + 'px')
+  style.setProperty('--code-weight', weight)
+  style.setProperty('--row-height', height + 'px')
+  lineHeight = height
+  comparison?.reflow(height, session.draft, folded)
+}
 
 function node(tag, className, text) {
   const item = document.createElement(tag)
@@ -338,7 +351,7 @@ async function openFile(file, message = '', background = false) {
     }
     session = saved ?? { review, draft: initialDraft(review), undo: [], redo: [] }
     ui.panes.hidden = false
-    comparison = new Comparison(ui.panes, review, session.draft, actions)
+    comparison = new Comparison(ui.panes, review, session.draft, actions, lineHeight)
     showDraft()
     if (stale) notice(staleMessage, true)
     const opened = comparison
@@ -557,6 +570,7 @@ async function start() {
   // Some Orca builds expose document.get() in both frames. In a panel it
   // can wait forever because there is no editor document to deliver.
   sidebar = await orca.plugin.request('surface') === 'panel'
+  followTypography(orca, applyFont)
   if (sidebar) {
     document.body.classList.add('sidebar')
     ui.filter.before(ui.notice)
