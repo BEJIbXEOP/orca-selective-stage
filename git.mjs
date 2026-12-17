@@ -85,6 +85,24 @@ export async function repoRoot(cwd, signal) {
   return outputLine(await git(cwd, ['rev-parse', '--show-toplevel'], { signal }))
 }
 
+export async function repoGitDir(root, signal) {
+  // Linked worktrees have a .git file and a separate index and HEAD.
+  return outputLine(await git(root, ['rev-parse', '--absolute-git-dir'], { signal }))
+}
+
+function stamp(info) {
+  return info ? [info.ino, info.size, info.mtimeMs, info.ctimeMs].join(':') : ''
+}
+
+export async function fileStamp(path) {
+  return stamp(await optional(() => lstat(path)))
+}
+
+export async function gitStamp(dir) {
+  const paths = ['index', 'HEAD', 'logs/HEAD']
+  return (await Promise.all(paths.map(path => fileStamp(join(dir, path))))).join('|')
+}
+
 export async function repoBranch(root, signal) {
   const name = await git(root, ['symbolic-ref', '--quiet', '--short', 'HEAD'], { signal, accept: [1] })
   return outputLine(name.length ? name : await git(root, ['rev-parse', '--short', 'HEAD'], { signal }))
@@ -163,7 +181,7 @@ async function workFile(root, path, dir, signal) {
   const absolute = join(root, path)
   const info = await optional(() => lstat(absolute))
   if (!info) return { exists: false, bytes: Buffer.alloc(0), text: '' }
-  if (!info.isFile() || info.size > maxText) return { exists: true, text: null }
+  if (!info.isFile() || info.size > maxText) return { exists: true, text: null, stamp: stamp(info) }
   const bytes = await readFile(absolute)
   if (bytes.length > maxText) return { exists: true, text: null }
   const objects = join(dir, 'objects')
@@ -179,7 +197,7 @@ async function workFile(root, path, dir, signal) {
   const canonical = size <= maxText
     ? text(await git(root, ['cat-file', 'blob', oid], { objects, signal }))
     : null
-  return { exists: true, bytes, text: canonical, mode: info.mode, oid }
+  return { exists: true, bytes, text: canonical, mode: info.mode, oid, stamp: stamp(info) }
 }
 
 async function lineDiff(root, dir, before, after, signal) {
@@ -291,14 +309,14 @@ export async function reviewFile(root, path, signal, area) {
     if (!state) return null
     const model = await buildReview(root, dir, state, signal)
     const response = {
-      file: state.file, revision: state.revision,
+      file: state.file, revision: state.revision, stamp: state.work.stamp ?? '',
       sections: model.sections ?? null,
       metadata: Boolean(model.metadata), metadataLabel: model.metadataLabel ?? null,
       leftMissing: Boolean(model.leftMissing), rightMissing: Boolean(model.rightMissing),
       message: model.message ?? null
     }
     if (Buffer.byteLength(JSON.stringify(response)) > 850_000 || model.sections?.length > 1000) {
-      return { file: state.file, message: 'Diff слишком большой для просмотра.' }
+      return { file: state.file, stamp: response.stamp, message: 'Diff слишком большой для просмотра.' }
     }
     return response
   })

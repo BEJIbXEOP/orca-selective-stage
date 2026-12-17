@@ -1,9 +1,11 @@
-import { isAbsolute } from 'node:path'
-import { applyFile, changeFiles, conflict, listFiles, repoBranch, repoRoot, reviewFile } from './git.mjs'
+import { createHash } from 'node:crypto'
+import { isAbsolute, join } from 'node:path'
+import { applyFile, changeFiles, conflict, fileStamp, gitStamp, listFiles, repoBranch, repoGitDir, repoRoot, reviewFile } from './git.mjs'
 import { reviewTab } from './review-tab.mjs'
 import { terminalDirectory } from './terminal.mjs'
 
 const maxDraftSize = 950_000
+const statusInterval = 1500
 
 function fileParams(input) {
   const path = input?.path
@@ -15,10 +17,11 @@ function fileParams(input) {
   return input
 }
 
-export default function activate(orca, locate = terminalDirectory) {
+export default function activate(orca, locate = terminalDirectory, now = Date.now) {
   const uploads = new Map()
   const selections = new Map()
   const dirtyEditors = new Map()
+  let snapshot
 
   async function location(signal, expectedId) {
     const context = await orca.host.call('workspace.readContext', {}, { signal })
@@ -37,9 +40,8 @@ export default function activate(orca, locate = terminalDirectory) {
     return { directory: workspace.path, cwd: cwd ?? workspace.path, workspaceId: id, terminal: Boolean(cwd) }
   }
 
-  async function focusedRepo(signal, expected, ifChanged) {
-    const active = await location(signal, expected?.workspaceId)
-    if (ifChanged?.workspaceId === active.workspaceId && ifChanged.cwd === active.cwd) return null
+  async function focusedRepo(signal, expected, locationSample) {
+    const active = locationSample ?? await location(signal, expected?.workspaceId)
     let root
     try {
       root = await repoRoot(active.cwd, signal)
@@ -58,16 +60,35 @@ export default function activate(orca, locate = terminalDirectory) {
   orca.panels.handle('surface', (_input, { panel }) => panel.surface)
   orca.panels.handle('location', (_input, { signal }) => location(signal))
   orca.panels.handle('list', async (input, { signal, panel }) => {
-    // A poll only reads Git if the directory changed. Use the same focus
-    // sample for the new tree instead of launching the Orca CLI a second time.
-    const repo = await focusedRepo(signal, undefined, input?.ifChanged)
-    if (!repo) return null
-    const { root, directory, ...workspace } = repo
-    const [files, branch] = await Promise.all([listFiles(root, signal), repoBranch(root, signal)])
-    const selected = selections.get(workspace.workspaceId)
+    const active = await location(signal)
+    const { workspaceId, cwd, terminal } = active
+    const previous = input?.ifChanged
+    const polling = previous?.workspaceId === workspaceId && previous.cwd === cwd
+    // Stat Git metadata on the fast focus poll. Plain worktree edits need a
+    // periodic status scan even when no index or ref changed.
+    let tree = snapshot
+    if (!polling || input.force || tree?.workspaceId !== workspaceId || tree.cwd !== cwd ||
+        now() - tree.checked >= statusInterval || await gitStamp(tree.dir) !== tree.gitState) {
+      const { root } = await focusedRepo(signal, undefined, active)
+      const dir = await repoGitDir(root, signal)
+      const gitState = await gitStamp(dir)
+      const [listing, branch] = await Promise.all([listFiles(root, signal), repoBranch(root, signal)])
+      const treeId = createHash('sha256').update(JSON.stringify([root, branch, listing])).digest('hex')
+      tree = { workspaceId, cwd, root, dir, branch, listing, treeId, gitState, checked: now() }
+      snapshot = tree
+    }
+    const { root, listing, branch, treeId, gitState } = tree
+    const watching = polling && previous.current
+    let reviewChanged = Boolean(watching && previous.gitState !== gitState)
+    if (watching && !reviewChanged && watching.area !== 'staged') {
+      const file = listing.files.find(f => f.path === watching.path && f.area === watching.area && !f.unsupportedPath)
+      if (file) reviewChanged = await fileStamp(join(root, file.path)) !== watching.stamp
+    }
+    if (polling && previous.treeId === treeId && !reviewChanged) return null
+    const selected = selections.get(workspaceId)
     const selection = selected?.root === root && (panel.surface === 'panel' || input?.token === selected.token)
       ? selected : null
-    return { ...workspace, root, branch, ...files, selection, caller: panel.id }
+    return { workspaceId, cwd, terminal, root, branch, ...listing, treeId, gitState, reviewChanged, selection, caller: panel.id }
   })
 
   orca.panels.handle('open', async (input, { signal, panel }) => {

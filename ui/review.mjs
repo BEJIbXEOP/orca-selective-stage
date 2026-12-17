@@ -20,6 +20,8 @@ let comparison
 let session
 let busy = false
 let pendingLists = 0
+let pendingReviews = 0
+let currentStamp = ''
 let generation = 0
 let folded = false
 let lastEdit = 0
@@ -288,21 +290,41 @@ function clear() {
   controls()
 }
 
-async function openFile(file, message = '') {
+const staleMessage = 'Файл изменился. Скопируйте нужные правки и сбросьте устаревший черновик.'
+
+async function openFile(file, message = '', background = false) {
   if (busy) return
   const id = ++generation
-  clear()
+  if (!background) {
+    clear()
+    notice(message)
+    ui.empty.textContent = file ? 'Загрузка…' : workspace.files.length ? 'Выберите файл' : 'Нет изменений'
+  }
   current = file
-  notice(message)
   renderTree()
-  ui.empty.textContent = file ? 'Загрузка…' : workspace.files.length ? 'Выберите файл' : 'Нет изменений'
   if (!file) {
     if (compact.matches) ui.layout.classList.remove('collapsed')
     return
   }
+  pendingReviews++
   try {
     const latest = await request('review', { path: file.path, area: file.area })
     if (id !== generation) return
+    currentStamp = latest?.stamp ?? ''
+    if (background) {
+      // Check after the await: the user may have started typing during the read.
+      if (session && (session.dirty || review.revision === latest?.revision)) {
+        const changed = review.revision !== latest?.revision
+        if (stale !== changed) {
+          stale = changed
+          notice(stale ? staleMessage : '', stale)
+          controls()
+        }
+        return
+      }
+      clear()
+      notice()
+    }
     let saved = drafts.get(key(file))
     if (saved && !saved.dirty && saved.review.revision !== latest?.revision) {
       drafts.delete(key(file))
@@ -318,30 +340,47 @@ async function openFile(file, message = '') {
     ui.panes.hidden = false
     comparison = new Comparison(ui.panes, review, session.draft, actions)
     showDraft()
-    if (stale) notice('Файл изменился. Скопируйте нужные правки и сбросьте устаревший черновик.', true)
+    if (stale) notice(staleMessage, true)
     const opened = comparison
     requestAnimationFrame(() => {
       if (opened === comparison && opened.active >= 0) opened.jump(opened.active)
     })
   } catch (error) {
     if (id === generation) {
+      if (background && session) {
+        stale = true
+        notice(error.message, true)
+        controls()
+        return
+      }
       clear()
       ui.empty.textContent = error.message
     }
+  } finally {
+    pendingReviews--
   }
 }
 
-async function refresh(target = current, message = '', poll = false) {
+async function refresh(target = current, message = '', poll = false, force = false) {
   if (busy) return
   let id = poll ? generation : ++generation
   pendingLists++
   try {
-    const params = poll && workspace
-      ? { ifChanged: { workspaceId: workspace.workspaceId, cwd: workspace.cwd } } : {}
+    const params = {}
+    if (poll && workspace) {
+      const { workspaceId, cwd, treeId, gitState } = workspace
+      params.ifChanged = { workspaceId, cwd, treeId, gitState }
+      if (force) params.force = true
+      if (!sidebar && current) {
+        params.ifChanged.current = { path: current.path, area: current.area, stamp: currentStamp }
+      }
+    }
     const result = await request('list', params)
     if (!result || id !== generation || busy) return
     if (poll) id = ++generation
-    if (workspace?.workspaceId !== result.workspaceId || workspace?.root !== result.root) {
+    const switched = workspace?.workspaceId !== result.workspaceId || workspace?.root !== result.root
+    const moved = workspace?.cwd !== result.cwd
+    if (switched) {
       if (!sidebar) drafts = draftsFor(draftCaches, result)
       ui.filter.value = ''
       collapsed.clear()
@@ -372,12 +411,21 @@ async function refresh(target = current, message = '', poll = false) {
       renderTree()
       return
     }
+    if (poll && !switched && found) {
+      if (moved || result.reviewChanged || !liveKeys.has(key(found))) await openFile(found, '', true)
+      else {
+        current = found
+        renderTree()
+      }
+      return
+    }
     if (target?.token && !found) {
       await openFile(null, 'Выбранного изменения больше нет. Обновите список в боковой панели.')
       return
     }
     if (target?.token) ui.layout.classList.add('collapsed')
-    await openFile(found || files[0], message)
+    const movedFile = poll && !switched && target && files.find(f => f.path === target.path)
+    await openFile(found || movedFile || files[0], message)
   } catch (error) {
     if (id !== generation) return
     if (sidebar) {
@@ -532,16 +580,14 @@ async function start() {
     if (context?.workspaceId !== workspace?.workspaceId) refresh()
   })
   // Changing split focus or running cd doesn't necessarily change the workspace.
-  function checkLocation() {
-    if (pendingLists || busy || document.hidden) return
-    refresh(current, '', true)
+  function poll(force = false) {
+    if (pendingLists || pendingReviews || busy || document.hidden) return
+    refresh(current, '', true, force)
   }
-  window.addEventListener('focus', checkLocation)
-  if (sidebar) {
-    document.addEventListener('visibilitychange', checkLocation)
-    document.documentElement.addEventListener('pointerenter', checkLocation)
-    setInterval(checkLocation, 100)
-  }
+  window.addEventListener('focus', () => poll(true))
+  document.addEventListener('visibilitychange', () => poll(true))
+  if (sidebar) document.documentElement.addEventListener('pointerenter', () => poll(true))
+  setInterval(poll, sidebar ? 100 : 1000)
   refresh()
 }
 

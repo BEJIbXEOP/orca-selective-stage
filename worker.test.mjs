@@ -8,7 +8,7 @@ import activate from './worker.mjs'
 import { reviewTab } from './review-tab.mjs'
 import { activeHandle } from './terminal.mjs'
 
-async function setup(t, locate) {
+async function setup(t, locate, now) {
   const root = await mkdtemp(join(tmpdir(), 'selective-tab-'))
   t.after(() => rm(root, { force: true, recursive: true }))
   const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8' })
@@ -32,7 +32,7 @@ async function setup(t, locate) {
   activate({ host, panels: {
     handle: (name, fn) => handlers.set(name, fn),
     post: (name, data) => events.push({ name, data })
-  } }, locate)
+  } }, locate, now)
   const call = (name, data, surface = 'panel') => handlers.get(name)({ workspaceId, root, ...data },
     { panel: { id: surface, surface } })
   return { root, git, opened, events, call, host, workspaceId }
@@ -44,25 +44,98 @@ test('identifies the frame from the host before requesting an editor document', 
   assert.equal(await call('surface', {}, 'editor'), 'editor')
 })
 
+function pollInput({ workspaceId, cwd, treeId, gitState }, current) {
+  return { ifChanged: { workspaceId, cwd, treeId, gitState, current } }
+}
+
 test('poll skips unchanged trees and samples focus only once when switching', async t => {
   let samples = 0
   let cwd
-  const { root, call, workspaceId } = await setup(t, async () => {
+  const { root, call } = await setup(t, async () => {
     samples++
     return cwd
   })
-  const ifChanged = { workspaceId, cwd: root }
   cwd = root
-  assert.equal(await call('list', { ifChanged }), null)
+  const poll = pollInput(await call('list'))
+  samples = 0
+  assert.equal(await call('list', poll), null)
   assert.equal(samples, 1)
   cwd = join(root, 'nested')
   await mkdir(cwd)
-  const result = await call('list', { ifChanged })
+  const result = await call('list', poll)
   assert.equal(samples, 2)
   assert.equal(result.cwd, cwd)
   assert.equal(result.root, root)
   assert.ok(result.files.length)
   assert.equal((await call('list')).cwd, cwd)
+})
+
+test('external add and commit refresh both views on the next poll without changing cwd', async t => {
+  const { call, git } = await setup(t, undefined, () => 0)
+  const first = await call('list')
+  assert.equal(first.total, 2)
+  git('add', 'file')
+  const staged = await call('list', pollInput(first))
+  assert.deepEqual(staged.files.map(f => f.area), ['staged'])
+  assert.equal(await call('list', pollInput(staged)), null)
+  git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'external')
+  const clean = await call('list', pollInput(staged))
+  assert.equal(clean.total, 0)
+  assert.deepEqual((await call('list', pollInput(staged), 'editor')).files, [])
+  git('checkout', '-qb', 'another')
+  assert.equal((await call('list', pollInput(clean))).branch, 'another')
+})
+
+test('worktree scans find new files, deletions and edits without running on every tick', async t => {
+  let time = 0
+  const { call, root } = await setup(t, undefined, () => time)
+  const first = await call('list')
+  await writeFile(join(root, 'added'), 'new')
+  time += 100
+  assert.equal(await call('list', pollInput(first)), null)
+  time += 1500
+  const next = await call('list', pollInput(first))
+  assert.ok(next.files.some(f => f.path === 'added' && f.area === 'untracked'))
+  await rm(join(root, 'added'))
+  await writeFile(join(root, 'file'), 'staged\n')
+  const forced = await call('list', { ...pollInput(next), force: true })
+  assert.deepEqual(forced.files.map(f => f.area), ['staged'])
+  time += 2000
+  assert.equal(await call('list', pollInput(forced)), null)
+})
+
+test('an open diff notices changes with the same status, while the sidebar stays still', async t => {
+  const { call, root, git } = await setup(t, undefined, () => 0)
+  const first = await call('list')
+  const file = { path: 'file', area: 'unstaged' }
+  const review = await call('review', file, 'editor')
+  const poll = pollInput(first, { ...file, stamp: review.stamp })
+  assert.equal(await call('list', poll, 'editor'), null)
+  await writeFile(join(root, 'file'), 'new content\n')
+  assert.equal(await call('list', pollInput(first)), null)
+  assert.equal((await call('list', poll, 'editor')).reviewChanged, true)
+  const staged = pollInput(first, { ...file, area: 'staged' })
+  assert.equal(await call('list', staged, 'editor'), null)
+  git('add', 'file')
+  await writeFile(join(root, 'file'), 'more edits\n')
+  const updated = await call('list', staged, 'editor')
+  assert.equal(updated.treeId, first.treeId)
+  assert.equal(updated.reviewChanged, true)
+})
+
+test('linked worktrees watch their own index', async t => {
+  let cwd
+  const { root, git, call } = await setup(t, async () => cwd, () => 0)
+  git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'initial')
+  cwd = join(root, 'linked')
+  git('worktree', 'add', '-qb', 'linked-branch', cwd)
+  const first = await call('list')
+  await writeFile(join(cwd, 'file'), 'linked change\n')
+  git('-C', cwd, 'add', 'file')
+  const next = await call('list', pollInput(first))
+  assert.equal(next.root, cwd)
+  assert.equal(next.branch, 'linked-branch')
+  assert.deepEqual(next.files.map(f => f.area), ['staged'])
 })
 
 test('clicks reuse one native editor and deliver the exact area on cold and warm opens', async t => {

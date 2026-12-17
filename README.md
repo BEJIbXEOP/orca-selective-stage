@@ -23,7 +23,8 @@ and click a changed file. A reusable tab shows the diff. The interface is in Rus
   when editing manually.
 - Drafts stay in memory per workspace and repository while the tab is open.
   Apply or discard them before closing the tab or reloading the plugin.
-  Refresh with **↻** after external edits. Text diffs require UTF-8.
+  An external change keeps a stale draft available to copy and blocks applying
+  it until you reset the draft. Text diffs require UTF-8.
   The list shows up to 1,500 entries. Large and binary files support whole-file staging.
 
 ## Resolve a conflict
@@ -45,7 +46,10 @@ for linked worktrees and nested workspace folders.
 On Linux the sidebar follows the focused terminal. It uses ps and /proc to
 match Orca terminal handles to local shell processes and read their working
 directories. When directories differ, it queries the local Orca CLI for the
-active pane. The 100 ms timer skips overlapping polls. Multiple repositories
+active pane. The 100 ms sidebar timer checks Git metadata and skips overlapping
+polls. External commits and staging update the tree automatically. Visible views
+also scan for worktree changes about every 1.5 seconds. Use **↻** to refresh
+manually. Multiple repositories
 can cause significant CPU usage. Check the repository path above the tree
 before staging. Other platforms use the workspace path. Remote workspaces
 are unsupported. The plugin does not push commits or send telemetry.
