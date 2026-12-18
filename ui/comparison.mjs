@@ -152,6 +152,14 @@ export class Comparison {
       this.panes.push(pane)
       if (key === 'result') this.result = pane
       const scroller = pane.view.scrollDOM
+      if (!this.merge && this.panes.length === 2) {
+        // The number column grows with the font and the document's digit count.
+        const rail = this.rails[0].parentElement
+        this.numberObserver = new ResizeObserver(([entry]) => {
+          rail.style.setProperty('--number-width', entry.borderBoxSize[0].inlineSize + 'px')
+        })
+        this.numberObserver.observe(scroller.querySelector('.cm-lineNumbers'))
+      }
       scroller.addEventListener('scroll', () => this.scroll(scroller.scrollTop))
       code.addEventListener('pointerup', () => {
         cancelAnimationFrame(this.selectionFrame)
@@ -302,6 +310,7 @@ export class Comparison {
 
   destroy() {
     cancelAnimationFrame(this.selectionFrame)
+    this.numberObserver?.disconnect()
     for (const pane of this.panes) pane.destroy()
     this.parent.replaceChildren()
   }

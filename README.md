@@ -4,54 +4,102 @@ Review local Git changes side by side, stage individual lines and resolve confli
 
 Requires Orca 1.4.309 or later. In **Settings → Plugins**, search the Community catalog for **Selective Stage** by **bejibxeop**. Review the requested access before enabling it.
 
-## Prepare a commit
+## Stage part of a file
 
-Open a **local** Git workspace. In the right sidebar, select **Selective Stage**
-and click a changed file. The diff opens over your terminals in Orca's floating
-workspace by default. Its file tree starts collapsed. Use **☰** to show it.
-The interface is in Russian.
+Open **Selective Stage** in the right sidebar of a local Git workspace.
+Check the repository path above the tree, then click a filename. By default
+the diff opens in a floating workspace over your terminals. Click **☰** to
+show its file tree. The interface is in Russian.
 
-![Preparing a change](images/review.png)
+![The draft contains the Rose line, three blocks remain, and the tree shows green and red line counts](images/review.png)
 
-- **Unstaged** compares the draft index on the left with the working copy on the right.
-- **Staged** starts collapsed and compares HEAD on the left with the draft index on the right.
-- Green and red counts show lines added and removed in each file. Group totals
-  follow the current filter and hide in narrow panels. Untracked files up to
-  8 MiB are counted locally. **Бин.** marks binary files and **—** means
-  line counts are unavailable.
-- Use the arrow between columns to take a block, or select lines and click
-  **Взять строки**. You can edit the draft directly. Ctrl/Cmd+Enter writes it
-  to the Git index. F7 and Shift+F7 cycle through unfinished blocks only.
-  Change either shortcut in **⚙** or Orca's plugin settings. Clear the
-  field in the plugin and press Enter to restore its default.
-  Handled source lines turn gray. The footer tracks remaining blocks in the
-  current file next to the apply button. A conflict counts once until both
-  sides have a decision or you mark it resolved.
-- **+**, **−** and Space apply whole-file operations immediately.
-  Group buttons act on the files visible after filtering. The operation stops
-  if a file-to-directory replacement would change other index entries.
-- For blocks with mixed line endings, take a whole side or keep the line count
-  when editing manually.
-- Drafts stay in memory per workspace and repository while the tab is open.
-  Apply or discard them before closing the tab or reloading the plugin.
-  An external change keeps a stale draft available to copy and blocks applying
-  it until you reset the draft. Text diffs require UTF-8.
-  The list shows up to 1,500 entries. Large and binary files support whole-file staging.
+1. Select a file in **Unstaged**. The editable index draft is on the left,
+   the working copy on the right. Click the arrow next to the line number
+   on the right to take a block. For deletions, the arrow sits beside the
+   empty space. To take just a few lines, select them on the side where they exist
+   and click **Взять строки**.
+2. Check the footer. In the example, the new Rose entry has a gray background
+   on the right. **Осталось 3 из 4** means three of four blocks still need
+   review. **F7** and **Shift+F7** jump between those blocks.
+3. Click **В staged** or press **Ctrl/Cmd+Enter** to write the draft to
+   the index. You can apply a partial draft at any point. The remaining
+   changes stay in the working copy.
+
+## Read the tree
+
+| Group | Line counts compare | Button at the right edge |
+| --- | --- | --- |
+| **Staged** | HEAD with the index | **−** unstages the file |
+| **Unstaged** | Index with the working copy | **+** stages the file |
+| **Untracked** | Empty file with the new file | **+** stages the new file |
+| **Conflicts** | Open the three-way editor | Resolve the conflict in the editor |
+
+Green **+** numbers count added lines and red **−** numbers count removed
+lines. These numbers reflect Git and the files on disk. A dot marks a draft
+you have yet to apply. A partially staged file can appear in both **Staged**
+and **Unstaged** with different counts. Expand **Staged** to compare HEAD
+on the left with the editable index on the right.
+
+The separate **+** and **−** buttons, or Space on a filename, change the index
+immediately. A group button acts on all files shown by the current filter.
+Group totals follow the filter and hide in narrow panels. **Бин.** marks
+binary files. **—** means counts are unavailable. The plugin counts new
+regular files up to 8 MiB locally and caches the result until the file changes.
+
+## Resolve a conflict
+
+Open a file in **Conflicts**. Your local version is on the left, the editable
+result in the center and the incoming version on the right.
+
+![One conflict resolved, Iris accepted in the center and a diagonal arrow ready to append Rose](images/merge.png)
+
+- Click a double arrow to accept a side or **×** to reject it. The source
+  turns gray once handled. Each conflict counts once.
+- A diagonal arrow appends lines below the current result. In the example,
+  clicking it adds Rose below Iris. Accept the sides in the order you want.
+  You can insert a blank line between picks without losing the first one.
+- After editing the result manually, click **Отметить решённым**. For a
+  modify/delete conflict, accepting either side is enough.
+- Once all conflicts in the file are resolved, **Решено** writes the result
+  to both the working copy and the index.
 
 ## Search and replace
 
-Focus a column and press Ctrl/Cmd+F. Use **Aa** for case sensitivity, **ab**
-for whole words and `.*` (Alt+R) for regular expressions. For example,
-`ticket(Query|Queue)` matches both names. Enter or F3 moves forward, Shift
-reverses direction and Escape closes the bar. The counter stops at 10,000+
-without limiting navigation. Select all supports up to 1,000 matches.
+Focus a column and press **Ctrl/Cmd+F**. The search bar names the active
+column. Use **Aa** for case sensitivity, **ab** for whole words and `.*`
+(**Alt+R**) for regular expressions.
 
-**Замена** opens replacement controls in the editable draft or merge result.
-Use `$1` for the first capture group. Apply the draft separately to save it.
+![Two regex matches in the index draft with the replacement field open](images/search.png)
 
-## Floating workspace
+To try the example, search for `color[.](name|hex)` and enter `swatch.$1`
+in **Замена**. The first capture group preserves the property name, so
+`color.name` becomes `swatch.name`. Replacement is available in the index
+draft and merge result. Apply the draft separately to save it.
 
-Open **⚙** next to refresh in the sidebar or diff. **Открывать diff** switches
+Enter or F3 moves forward, Shift reverses direction and Escape closes the bar.
+The counter stops at 10,000+ without limiting navigation. **Выделить все**
+selects up to 1,000 matches.
+
+## Settings and shortcuts
+
+Click **⚙** next to refresh in the sidebar or diff. The dialog header shows
+the installed version. The same preferences are available in **Settings →
+Plugins → Selective Stage**. They take effect in open views.
+
+![Settings for the diff target, block button position, navigation and fonts](images/settings.png)
+
+**Кнопка переноса блока** places the arrow after the line number in the
+right pane by default. Choose **Между колонками** to put it between panes
+or **Справа от изменения** to move it to the far right. In a three-way
+merge, the controls stay between the versions.
+
+Change **Следующий необработанный блок** and **Предыдущий необработанный
+блок** to remap the navigation keys. Try `Alt+Down` and `Alt+Up`. Clear
+a field in the plugin dialog and press Enter to restore its default.
+
+### Floating workspace
+
+**Открывать diff** switches
 between the floating workspace and a project tab. Floating mode uses the local
 Orca CLI and expects the default home directory. If the editor does not respond,
 the plugin tries a project tab. An empty floating workspace in Orca 1.4.311 may
@@ -66,14 +114,12 @@ A different binding can trigger a different action. The plugin checks for one
 visible Orca window and editor focus. While the floating diff has focus, it
 refreshes the window check every 12 seconds. The check expires after 15 seconds
 or on blur. The plugin verifies focus again before sending the shortcut.
-If keyboard control is unavailable,
-minimize manually.
+If keyboard control is unavailable, minimize manually.
 
-## Fonts
+### Fonts
 
 Diff and merge views follow the Orca editor's font, size, zoom and weight,
-including when using Darcula Solid. Open **Settings → Plugins → Selective Stage**
-to override these defaults. The plugin uses `settings:own` for its preferences.
+including when using Darcula Solid. The plugin uses `settings:own` for its preferences.
 
 Enter an installed font name under **Шрифт кода** or leave it blank to follow
 Orca. Choose **Размер шрифта** (8–32 px) and **Насыщенность шрифта** (100–900)
@@ -81,14 +127,17 @@ independently. **Как в Orca** restores inheritance. Enable **Использ�
 кода в дереве файлов** to use the same font in both file trees. Changes apply
 to open views without reloading the plugin.
 
-## Resolve a conflict
+## Drafts and limits
 
-Open a file in **Conflicts**. The local and incoming versions surround the
-editable result. Accept or reject each side. Diagonal arrows append lines
-below the current text in the block, in click order. After manual edits, mark the
-block resolved. **Решено** writes the result to the working copy and stages it.
+Drafts stay in memory per workspace and repository while the tab is open.
+Apply or discard them before closing the tab or reloading the plugin.
+If the file changes externally, copy any edits you want to keep before
+resetting the stale draft.
 
-![Resolving a merge conflict](images/merge.png)
+Text diffs require UTF-8. For blocks with mixed line endings, take a whole
+side or preserve the line count when editing. The list shows up to 1,500
+entries. Large and binary files support whole-file staging. An operation
+stops if replacing a file with a directory would change unselected entries.
 
 ## Access and platform details
 
@@ -105,12 +154,18 @@ directories. When directories differ, it queries the local Orca CLI for the
 active pane. The 100 ms sidebar timer checks Git metadata and skips overlapping
 polls. External commits and staging update the tree automatically. Visible views
 also scan for worktree changes about every 1.5 seconds. Use **↻** to refresh
-manually. Multiple repositories
-can cause significant CPU usage. Check the repository path above the tree
+manually. Multiple repositories can cause significant CPU usage. Check the repository path above the tree
 before staging. Other platforms use the workspace path. Remote workspaces
 are unsupported. The plugin does not push commits or send telemetry.
 
 ## Version history
+
+### 2.6.0
+
+- Move the block button next to line numbers, between panes or to the
+  far right without losing your draft.
+- Updated the guide and gallery with a partial draft, a three-way merge,
+  a regex replacement and the settings dialog.
 
 ### 2.5.0
 

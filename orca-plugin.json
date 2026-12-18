@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "selective-stage",
   "name": "Selective Stage",
-  "version": "2.5.0",
+  "version": "2.6.0",
   "description": "Review local Git changes side by side, stage individual lines and resolve conflicts in a three-way editor.",
   "engines": {
     "orca": ">=1.4.309"
@@ -52,6 +52,23 @@
         "placeholder": "Ctrl+Alt+A",
         "maxLength": 48,
         "description": "Укажите сочетание из настроек Orca для сворачивания или переключения плавающего пространства. Плагин отправляет его через Orca CLI. Другое сочетание выполнит другую команду."
+      },
+      {
+        "key": "blockButtonPosition",
+        "title": "Кнопка переноса блока",
+        "type": "string",
+        "default": "gutter",
+        "enum": [
+          "gutter",
+          "center",
+          "right"
+        ],
+        "enumLabels": [
+          "После номера строки",
+          "Между колонками",
+          "Справа от изменения"
+        ],
+        "description": "Расположение кнопки в diff с двумя колонками. При разрешении конфликтов кнопки остаются между версиями."
       },
       {
         "key": "nextBlockShortcut",
@@ -218,11 +235,19 @@
   "screenshots": [
     {
       "path": "images/review.png",
-      "alt": "Side-by-side comparison of a Git index draft and the working copy"
+      "alt": "Line counts in the file tree and a partially prepared draft with progress in the footer"
     },
     {
       "path": "images/merge.png",
-      "alt": "Three-way merge with an editable result between the local and incoming versions"
+      "alt": "A resolved conflict and a diagonal arrow for appending the second version to the merge result"
+    },
+    {
+      "path": "images/search.png",
+      "alt": "Regular expression search and replacement in the editable index draft"
+    },
+    {
+      "path": "images/settings.png",
+      "alt": "Selective Stage settings for floating diffs, block button placement, shortcuts and editor fonts"
     }
   ]
 }

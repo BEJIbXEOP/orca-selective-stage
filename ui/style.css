@@ -284,6 +284,30 @@ main { display: flex; flex: 1; min-width: 0; flex-direction: column; overflow: h
 /* Take points into the editable pane. Revert points back to the source. */
 .result + .rail :is(.take, .append) svg, .rail:has(+ .result) .revert svg { transform: scaleX(-1); }
 .rail button:hover:enabled { background-color: color-mix(in srgb, var(--fg) 8%, transparent); }
+[data-buttons=right]:not(.merge) .rail { order: 1; border-right: 0; }
+[data-buttons=right]:not(.merge) .join::before {
+  clip-path: none; background: color-mix(in srgb, var(--tone) 12%, transparent);
+}
+[data-buttons]:not(.merge, [data-buttons=center]) .rail + .pane { border-left: 1px solid var(--border); }
+/* Reserve space inside CodeMirror's sticky gutter, keeping controls outside its aria-hidden DOM. */
+[data-buttons=gutter]:not(.merge) { --button-width: 26px; }
+[data-buttons=gutter]:not(.merge) .rail + .pane .cm-gutters { padding-right: var(--button-width); }
+[data-buttons=gutter]:not(.merge) .rail {
+  width: var(--button-width); margin-right: calc(-1 * var(--button-width));
+  left: calc(1px + var(--number-width)); margin-top: 29px; z-index: 201;
+  background: transparent; border: 0; pointer-events: none;
+}
+[data-buttons=gutter]:not(.merge) .track { top: 0; }
+[data-buttons=gutter]:not(.merge) :is(.rail, .join)::before,
+[data-buttons=gutter]:not(.merge) .join::after { content: none; }
+[data-buttons=gutter]:not(.merge) .join.active { box-shadow: none; }
+[data-buttons=gutter]:not(.merge) .rail button {
+  pointer-events: auto; margin: 1px 2px;
+  height: min(24px, var(--row-height) - 2px);
+  background-color: color-mix(in srgb, var(--fg) 8%, transparent);
+}
+[data-buttons=gutter]:not(.merge) .join.active button { color: var(--tone); }
+[data-buttons=gutter]:not(.merge) .rail button:hover { background-color: color-mix(in srgb, var(--fg) 16%, transparent); }
 .add, .done { --tone: var(--plus); }
 .del { --tone: var(--minus); }
 .change { --tone: var(--edit); }

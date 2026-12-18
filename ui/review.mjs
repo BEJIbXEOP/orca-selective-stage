@@ -643,6 +643,7 @@ async function start() {
   sidebar = await orca.plugin.request('surface') === 'panel'
   if (orca.settings) preferences(orca.settings, ui)
   followTypography(orca, (font, settings) => {
+    ui.panes.dataset.buttons = settings?.blockButtonPosition ?? 'gutter'
     applyFont(font)
     applyNavigation(settings)
   })
