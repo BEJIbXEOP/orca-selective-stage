@@ -1,7 +1,8 @@
-import { Decoration, WidgetType } from '@codemirror/view'
+import { Decoration, EditorView, WidgetType } from '@codemirror/view'
 import { diffWordsWithSpace } from 'diff'
 import { codeEditor, decorationLayer } from '../src/editor.mjs'
 import { normalize, offsets, rows } from '../src/draft.mjs'
+import { paneSearch } from './search.mjs'
 
 const layout = decorationLayer()
 
@@ -104,6 +105,7 @@ export class Comparison {
     this.active = review.sections.findIndex(section => section.block)
     parent.replaceChildren()
     parent.classList.toggle('merge', this.merge)
+    const search = paneSearch()
     const columns = this.merge
       ? [['left', 'Локальная версия'], ['result', 'Результат'], ['right', 'Внешняя версия']]
       : this.unstage ? [['right', 'HEAD'], ['result', 'Индекс · черновик']]
@@ -130,7 +132,14 @@ export class Comparison {
       const values = key === 'result' ? draft.values : review.sections.map(s => normalize(s[key]))
       const pane = codeEditor(code, {
         text: values.join(''), file: review.file.path, label,
-        readOnly: key !== 'result', extra: [layout.field],
+        readOnly: key !== 'result',
+        extra: [
+          layout.field, search(label),
+          // The external search bar moves the selection without a keyup in the code pane.
+          EditorView.updateListener.of(update => {
+            if (update.transactions.some(tr => tr.isUserEvent('select.search'))) this.select(pane)
+          })
+        ],
         onChange: update => {
           if (!this.updating) actions.edit(update.changes, update.state.doc)
         }
@@ -147,11 +156,14 @@ export class Comparison {
 
   select(pane) {
     if (!this.parent.contains(pane.view.dom)) return
-    const { from, to } = pane.view.state.selection.main
+    const selection = pane.view.state.selection
+    const { from, to } = selection.main
     const start = pane.starts.findIndex((offset, i) =>
       i < pane.values.length && from >= offset && from < pane.starts[i + 1])
     if (this.review.sections[start]?.block) this.activate(start)
-    this.selection = from === to ? null : { pane, from, to }
+    const canTake = !this.merge && from !== to && selection.ranges.length === 1 &&
+      this.review.sections.some((section, i) => section.block && from < pane.starts[i + 1] && to > pane.starts[i])
+    this.selection = canTake ? { pane, from, to } : null
     this.actions.controls()
   }
 

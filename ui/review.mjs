@@ -213,6 +213,7 @@ function controls() {
   ui.metadata.checked = session.draft.metadata
   ui.fold.setAttribute('aria-pressed', String(folded))
   ui.panes.inert = busy
+  ui.searchHost.inert = busy
 }
 
 function showDraft() {
@@ -560,7 +561,7 @@ ui.fold.onclick = () => {
 }
 ui.close.onclick = () => openFile(following())
 document.addEventListener('keydown', event => {
-  if (!comparison || busy || ui.preferences.open || event.target.matches('input,textarea,select')) return
+  if (!comparison || busy || ui.preferences.open || event.target.closest('input,textarea,select,.find-panel')) return
   const mod = event.ctrlKey || event.metaKey
   if (mod && event.code === 'KeyF' && folded) ui.fold.click()
   if (event.key === 'F7') jump(event.shiftKey ? -1 : 1)

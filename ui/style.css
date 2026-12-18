@@ -129,6 +129,63 @@ main { display: flex; flex: 1; min-width: 0; flex-direction: column; overflow: h
 .pane { flex: 1 0 145px; display: flex; flex-direction: column; min-height: 0; min-width: 0; }
 .title { height: 29px; padding: 0 10px; background: var(--card); border-bottom: 1px solid var(--border); font-size: 12px; }
 .result .title { color: var(--edit); font-weight: 600; }
+#searchHost {
+  container-type: inline-size; height: auto; color: var(--fg); background: var(--card);
+}
+#searchHost .cm-panels { color: inherit; background: inherit; border-bottom: 1px solid var(--border); }
+.find-panel {
+  display: grid; gap: 5px; padding: 6px 9px;
+  font: 13px/1.35 var(--orca-font-sans, system-ui, sans-serif);
+}
+.find-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.find-field, .find-actions { display: flex; align-items: center; gap: 3px; min-width: 0; }
+.find-field {
+  flex: 1 1 0; max-width: 620px; border: 1px solid var(--border); border-radius: 6px;
+  background: var(--code-bg); padding: 2px 3px 2px 8px;
+}
+.find-field:focus-within { border-color: var(--edit); }
+.find-field:has([aria-invalid=true]) { border-color: var(--minus); }
+.find-panel svg {
+  width: 16px; height: 16px; flex: none;
+  fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round;
+}
+.find-field > svg { color: var(--muted); margin-right: 3px; }
+.find-field input {
+  flex: 1; min-width: 0; border: none; padding: 0 3px; outline: none;
+  color: var(--fg); background: transparent; font: 13px/24px var(--code-family);
+}
+.find-field input::placeholder { color: var(--muted); }
+.find-panel button {
+  display: inline-grid; place-items: center; flex: none; height: 26px; min-width: 26px;
+  padding: 0 5px; color: inherit; font: 500 12px/1 var(--orca-font-sans, system-ui, sans-serif);
+}
+.find-field button { height: 24px; font: 600 13px/1 var(--code-family); }
+.find-field [name=wholeWord] { text-decoration: underline; text-underline-offset: 3px; }
+.find-field [name=regexp] { font-size: 15px; }
+.find-panel button:hover:enabled { background: color-mix(in srgb, var(--fg) 10%, transparent); }
+.find-panel button:is([aria-pressed=true], [aria-expanded=true]) {
+  color: var(--edit); background: color-mix(in srgb, var(--edit) 19%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--edit) 45%, transparent);
+}
+.find-actions { flex: 1 1 0; }
+.find-count { font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; margin: 0 3px; }
+.find-count:empty { display: none; }
+.find-scope {
+  margin-left: auto; padding: 0 6px; color: var(--muted); font-size: 12px;
+  overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+}
+.find-actions [name=close] { margin-left: 2px; }
+#panes .cm-searchMatch { background: color-mix(in srgb, var(--warn) 35%, transparent); }
+#panes .cm-searchMatch-selected, #panes .cm-searchMatch-selected * { color: white; background: #2856ac; }
+@container (max-width: 790px) {
+  .find-row { flex-direction: column; align-items: stretch; gap: 4px; }
+  .find-field, .find-actions { flex: auto; max-width: none; }
+}
+@container (max-width: 450px) {
+  .find-actions { flex-wrap: wrap; }
+  .find-scope { display: none; }
+  .find-actions [name=close] { margin-left: auto; }
+}
 .code { flex: 1; min-height: 0; }
 #panes .cm-editor { font-size: var(--code-size); }
 .tree-font aside { font-size: var(--code-size); }

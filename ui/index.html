@@ -26,6 +26,44 @@
     <div id="fields"></div>
     <div id="saveStatus" role="status"></div>
   </dialog>
+  <template id="findTemplate">
+    <div class="find-panel" role="search" aria-label="Поиск в коде">
+      <div class="find-row">
+        <div class="find-field">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="6.5"/><path d="m15 15 6 6"/></svg>
+          <input name="search" main-field placeholder="Найти" aria-label="Найти" autocomplete="off" spellcheck="false">
+          <button name="caseSensitive" aria-pressed="false" title="Учитывать регистр">Aa</button>
+          <button name="wholeWord" aria-pressed="false" title="Слово целиком">ab</button>
+          <button name="regexp" aria-pressed="false" title="Регулярное выражение (Alt+R)">.*</button>
+        </div>
+        <div class="find-actions">
+          <span class="find-count" role="status"></span>
+          <button name="prev" title="Предыдущее совпадение (Shift+Enter)">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 15 7-7 7 7"/></svg>
+          </button>
+          <button name="next" title="Следующее совпадение (Enter)">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 9 7 7 7-7"/></svg>
+          </button>
+          <button name="select" title="Выделить все совпадения">Выделить все</button>
+          <button name="expand" title="Показать или скрыть замену" aria-expanded="false">Замена</button>
+          <span class="find-scope"></span>
+          <button name="close" title="Закрыть поиск (Esc)">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+          </button>
+        </div>
+      </div>
+      <div class="find-row" hidden>
+        <div class="find-field">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h10a5 5 0 0 1 0 10H4m5-5-5 5 5 5"/></svg>
+          <input name="replace" aria-label="Заменить на" placeholder="Заменить на" autocomplete="off" spellcheck="false">
+        </div>
+        <div class="find-actions">
+          <button name="replaceNext" title="Заменить текущее совпадение (Enter)">Заменить</button>
+          <button name="replaceAll" title="Заменить все совпадения">Заменить все</button>
+        </div>
+      </div>
+    </div>
+  </template>
   <div id="repository" hidden>
     <div id="root"></div>
     <div id="cwd" hidden></div>
@@ -57,6 +95,7 @@
           <button id="apply" class="primary" title="Применить · Ctrl+Enter">В staged</button>
         </div>
         <label id="mode" hidden><input type="checkbox" id="metadata"><span></span></label>
+        <div id="searchHost"></div>
       </div>
       <div id="notice" role="status" hidden></div>
       <div id="empty">Чтение изменений…</div>

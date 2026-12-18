@@ -29,6 +29,17 @@ The interface is in Russian.
   it until you reset the draft. Text diffs require UTF-8.
   The list shows up to 1,500 entries. Large and binary files support whole-file staging.
 
+## Search and replace
+
+Focus a column and press Ctrl/Cmd+F. Use **Aa** for case sensitivity, **ab**
+for whole words and `.*` (Alt+R) for regular expressions. For example,
+`ticket(Query|Queue)` matches both names. Enter or F3 moves forward, Shift
+reverses direction and Escape closes the bar. The counter stops at 10,000+
+without limiting navigation. Select all supports up to 1,000 matches.
+
+**Замена** opens replacement controls in the editable draft or merge result.
+Use `$1` for the first capture group. Apply the draft separately to save it.
+
 ## Floating workspace
 
 Open **⚙** next to refresh in the sidebar or diff. **Открывать diff** switches
