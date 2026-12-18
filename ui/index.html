@@ -78,9 +78,8 @@
         <div class="bar">
           <button id="back" title="Открыть список файлов">‹ Файлы</button>
           <strong id="filename"></strong>
-          <span id="position"></span>
-          <button id="prev" title="Предыдущий блок · Shift+F7" aria-label="Предыдущий блок">↑</button>
-          <button id="next" title="Следующий блок · F7" aria-label="Следующий блок">↓</button>
+          <button id="prev" aria-label="Предыдущий необработанный блок">↑</button>
+          <button id="next" aria-label="Следующий необработанный блок">↓</button>
           <button id="fold" title="Свернуть неизменённые строки" aria-label="Свернуть контекст">⋯</button>
           <button id="close" title="Закрыть diff и перейти к следующему файлу" aria-label="Закрыть diff">×</button>
         </div>
@@ -90,9 +89,6 @@
           <button id="reset" title="Сбросить черновик текущего файла">Сбросить</button>
           <button id="selection" hidden>Взять строки</button>
           <button id="resolve" hidden>✓ Разобран</button>
-          <span class="grow"></span>
-          <span id="summary"></span>
-          <button id="apply" class="primary" title="Применить · Ctrl+Enter">В staged</button>
         </div>
         <label id="mode" hidden><input type="checkbox" id="metadata"><span></span></label>
         <div id="searchHost"></div>
@@ -100,6 +96,16 @@
       <div id="notice" role="status" hidden></div>
       <div id="empty">Чтение изменений…</div>
       <div id="panes" hidden></div>
+      <footer id="reviewFooter" hidden>
+        <span id="summary" hidden>Черновик</span>
+        <div class="footer-actions">
+          <div id="progress" role="status" aria-atomic="true">
+            <span id="progressLabel"></span>
+            <div id="meter" aria-hidden="true"></div>
+          </div>
+          <button id="apply" class="primary" title="Применить · Ctrl+Enter">В staged</button>
+        </div>
+      </footer>
     </main>
   </div>
 </body>

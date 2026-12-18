@@ -18,7 +18,7 @@ export function followTypography(orca, apply) {
   let editor
   let settings
   let version = 0
-  const update = () => apply(typography(editor, settings))
+  const update = () => apply(typography(editor, settings), settings)
   async function readSettings() {
     const request = ++version
     try {

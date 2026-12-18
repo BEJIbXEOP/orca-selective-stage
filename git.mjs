@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
+import { constants } from 'node:fs'
 import { copyFile, lstat, mkdir, mkdtemp, open, readFile, rename, rm, stat, unlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -139,15 +140,89 @@ async function status(root, path, signal) {
   })
 }
 
-export async function listFiles(root, signal) {
+// Read each side of the index in one Git invocation. With -z and no rename
+// detection only the first two tabs delimit fields. The path can contain tabs.
+async function trackedCounts(root, files, area, signal) {
+  const targets = new Map(files.filter(f => f.area === area && !f.unsupportedPath).map(f => [f.path, f]))
+  if (!targets.size) return
+  const raw = await git(root, ['diff', '--numstat', '-z', '--no-renames', '--no-color', '--no-ext-diff',
+    '--no-textconv', '--ignore-submodules=dirty', ...(area === 'staged' ? ['--cached'] : []), '--'], { signal })
+  for (const record of records(raw)) {
+    const first = record.indexOf('\t')
+    const second = record.indexOf('\t', first + 1)
+    if (first < 1 || second < 0) continue
+    const name = record.subarray(second + 1)
+    const file = targets.get(name.toString())
+    if (!file || !Buffer.from(file.path).equals(name)) continue
+    const added = record.toString('ascii', 0, first)
+    const removed = record.toString('ascii', first + 1, second)
+    if (added === '-') file.binary = true
+    else file.lines = { added: Number(added), removed: Number(removed) }
+  }
+}
+
+// Untracked files have no index entry. Count LF-delimited lines directly,
+// without adding paths to Git or following symlinks out of the worktree.
+async function untrackedCounts(root, files, signal, cache) {
+  const pending = files.filter(f => f.area === 'untracked' && !f.unsupportedPath)
+  const next = new Map()
+  let budget = 16 * 1024 * 1024
+  async function count(file) {
+    const path = join(root, file.path)
+    const info = await lstat(path)
+    if (!info.isFile() || info.size > 8 * 1024 * 1024) return
+    const key = stamp(info) + ':' + info.size
+    let entry = cache.get(path)
+    if (entry?.key !== key) {
+      if (info.size > budget) return
+      budget -= info.size
+      const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+      try {
+        const bytes = Buffer.alloc(info.size)
+        const { bytesRead } = await handle.read(bytes)
+        if (bytesRead !== info.size) return
+        if (bytes.includes(0)) entry = { key, binary: true }
+        else {
+          let added = bytes.length && bytes.at(-1) !== 10 ? 1 : 0
+          for (let i = bytes.indexOf(10); i !== -1; i = bytes.indexOf(10, i + 1)) added++
+          entry = { key, lines: { added, removed: 0 } }
+        }
+      } finally {
+        await handle.close()
+      }
+    }
+    next.set(path, entry)
+    if (entry.binary) file.binary = true
+    else file.lines = entry.lines
+  }
+  async function run() {
+    while (pending.length) {
+      signal?.throwIfAborted()
+      // Files may vanish or become unreadable between status and lstat.
+      await count(pending.pop()).catch(() => {})
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(6, pending.length) }, run))
+  cache.clear()
+  for (const [path, entry] of next) cache.set(path, entry)
+}
+
+export async function listFiles(root, signal, cache = new Map()) {
   const files = await status(root, undefined, signal)
   const visible = []
   let size = 0
   for (const file of files) {
-    size += Buffer.byteLength(JSON.stringify(file))
+    size += Buffer.byteLength(JSON.stringify(file)) + 56 // reserve space for line counts
     if (visible.length === 1500 || size > 600_000) break
     visible.push(file)
   }
+  // A stats failure should not hide the status tree or prevent staging.
+  await Promise.allSettled([
+    trackedCounts(root, visible, 'staged', signal),
+    trackedCounts(root, visible, 'unstaged', signal),
+    untrackedCounts(root, visible, signal, cache)
+  ])
+  signal?.throwIfAborted()
   return { files: visible, total: files.length }
 }
 

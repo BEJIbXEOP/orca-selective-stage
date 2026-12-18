@@ -14,10 +14,19 @@ The interface is in Russian.
 ![Preparing a change](images/review.png)
 
 - **Unstaged** compares the draft index on the left with the working copy on the right.
-- **Staged** compares HEAD on the left with the draft index on the right.
+- **Staged** starts collapsed and compares HEAD on the left with the draft index on the right.
+- Green and red counts show lines added and removed in each file. Group totals
+  follow the current filter and hide in narrow panels. Untracked files up to
+  8 MiB are counted locally. **Бин.** marks binary files and **—** means
+  line counts are unavailable.
 - Use the arrow between columns to take a block, or select lines and click
   **Взять строки**. You can edit the draft directly. Ctrl/Cmd+Enter writes it
-  to the Git index. F7 and Shift+F7 move between changes.
+  to the Git index. F7 and Shift+F7 cycle through unfinished blocks only.
+  Change either shortcut in **⚙** or Orca's plugin settings. Clear the
+  field in the plugin and press Enter to restore its default.
+  Handled source lines turn gray. The footer tracks remaining blocks in the
+  current file next to the apply button. A conflict counts once until both
+  sides have a decision or you mark it resolved.
 - **+**, **−** and Space apply whole-file operations immediately.
   Group buttons act on the files visible after filtering. The operation stops
   if a file-to-directory replacement would change other index entries.
@@ -54,7 +63,10 @@ to disable this behavior. **Сочетание для сворачивания**
 Set it to your actual Orca minimize or toggle shortcut. This sends the specified
 chord via local `orca-ide computer hotkey` and does not change Orca keybindings.
 A different binding can trigger a different action. The plugin checks for one
-visible Orca window and editor focus. If keyboard control is unavailable,
+visible Orca window and editor focus. While the floating diff has focus, it
+refreshes the window check every 12 seconds. The check expires after 15 seconds
+or on blur. The plugin verifies focus again before sending the shortcut.
+If keyboard control is unavailable,
 minimize manually.
 
 ## Fonts
@@ -72,7 +84,8 @@ to open views without reloading the plugin.
 ## Resolve a conflict
 
 Open a file in **Conflicts**. The local and incoming versions surround the
-editable result. Accept or reject each side. After manual edits, mark the
+editable result. Accept or reject each side. Diagonal arrows append lines
+below the current text in the block, in click order. After manual edits, mark the
 block resolved. **Решено** writes the result to the working copy and stages it.
 
 ![Resolving a merge conflict](images/merge.png)
@@ -96,6 +109,33 @@ manually. Multiple repositories
 can cause significant CPU usage. Check the repository path above the tree
 before staging. Other platforms use the workspace path. Remote workspaces
 are unsupported. The plugin does not push commits or send telemetry.
+
+## Version history
+
+### 2.5.0
+
+- See added and removed lines per file and group. Stage and unstage buttons
+  highlight independently from file names.
+- Remap F7 and Shift+F7 to cycle through unfinished blocks. Track progress
+  beside the apply button in the diff footer.
+- Staged starts collapsed. Handled source lines turn gray. Compact arrows
+  stay the same size on hover and point down when the next pick will append text.
+- Adding a blank line between accepted versions preserves both picks.
+  Repeated clicks no longer duplicate a pick, and a missing final newline
+  no longer joins inserted text to the next block.
+- Accepted deletions keep a revert button. The floating diff checks its
+  window in advance and confirms the index write as soon as Git succeeds.
+
+### Earlier versions
+
+| Version | Highlights |
+| --- | --- |
+| 2.4.0 | Shared search and replace bar with regular expressions |
+| 2.3.1 | Version in settings and larger diff and merge controls |
+| 2.3.0 | Floating diff with automatic minimization after staging |
+| 2.2.0 | Font preferences and Staged at the top of the tree |
+| 2.1.1 | Automatic refresh after external Git and working tree changes |
+| 2.1.0 | First public release with a sidebar tree and repository selection based on terminal focus |
 
 ## Development
 

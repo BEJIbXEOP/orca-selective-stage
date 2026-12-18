@@ -23,6 +23,7 @@ export default function activate(orca, locate = terminalDirectory, now = Date.no
   const uploads = new Map()
   const selections = new Map()
   const dirtyEditors = new Map()
+  const untrackedCounts = new Map()
   let floatingView
   let snapshot
 
@@ -62,6 +63,15 @@ export default function activate(orca, locate = terminalDirectory, now = Date.no
 
   orca.panels.handle('surface', (_input, { panel }) => panel.surface)
   orca.panels.handle('location', (_input, { signal }) => location(signal))
+  function prepareStage({ workspaceId, root, area }, panel) {
+    const view = floatingView
+    if (area !== 'staged' && panel.surface === 'editor' && view?.panelId === panel.id &&
+        view.workspaceId === workspaceId && view.root === root) {
+      floating.prepare?.(view)
+      return view
+    }
+  }
+
   async function list(input, { signal, panel }) {
     const active = await location(signal)
     const { workspaceId, cwd, terminal } = active
@@ -75,13 +85,16 @@ export default function activate(orca, locate = terminalDirectory, now = Date.no
       const { root } = await focusedRepo(signal, undefined, active)
       const dir = await repoGitDir(root, signal)
       const gitState = await gitStamp(dir)
-      const [listing, branch] = await Promise.all([listFiles(root, signal), repoBranch(root, signal)])
+      const [listing, branch] = await Promise.all([listFiles(root, signal, untrackedCounts), repoBranch(root, signal)])
       const treeId = createHash('sha256').update(JSON.stringify([root, branch, listing])).digest('hex')
       tree = { workspaceId, cwd, root, dir, branch, listing, treeId, gitState, checked: now() }
       snapshot = tree
     }
     const { root, listing, branch, treeId, gitState } = tree
     const watching = polling && previous.current
+    if (watching?.focused && input.token === floatingView?.token) {
+      prepareStage({ workspaceId, root, area: watching.area }, panel)
+    }
     let reviewChanged = Boolean(watching && previous.gitState !== gitState)
     if (watching && !reviewChanged && watching.area !== 'staged') {
       const file = listing.files.find(f => f.path === watching.path && f.area === watching.area && !f.unsupportedPath)
@@ -113,6 +126,7 @@ export default function activate(orca, locate = terminalDirectory, now = Date.no
     }
     const { directory, root } = await focusedRepo(signal, input)
     let fallback
+    if (floatingView) floating.invalidate?.(floatingView)
     floatingView = undefined
     if (await orca.settings.get('diffTarget') !== 'tab') {
       let editor
@@ -126,6 +140,7 @@ export default function activate(orca, locate = terminalDirectory, now = Date.no
       await focusedRepo(signal, input)
       if (editor) {
         floatingView = { ...editor, workspaceId, root }
+        if (area !== 'staged') floating.prepare?.(floatingView)
         const selection = { workspaceId, root, token: editor.token, path, area, floating: true }
         selections.set(workspaceId, selection)
         orca.panels.post('selected', selection, { panel: editor.panelId })
@@ -141,10 +156,16 @@ export default function activate(orca, locate = terminalDirectory, now = Date.no
     return fallback ? { ok: true, fallback } : { ok: true }
   })
 
+  orca.panels.handle('floating.blur', (_input, { panel }) => {
+    if (floatingView?.panelId === panel.id) floating.invalidate(floatingView)
+    return { ok: true }
+  })
+
   // Protect in-memory edits from whole-file actions in another frame. Expire
   // registrations when Orca closes a tab without running its pagehide handler.
-  orca.panels.handle('drafts', ({ files }, { panel }) => {
+  orca.panels.handle('drafts', ({ files, preparingStage }, { panel }) => {
     if (panel.surface !== 'editor' || !Array.isArray(files)) throw new Error('Некорректный черновик.')
+    if (preparingStage && floatingView?.panelId === panel.id) floating.prepare?.(floatingView)
     if (files.length) dirtyEditors.set(panel.id, { files, expires: Date.now() + 90_000 })
     else dirtyEditors.delete(panel.id)
     return { ok: true }
@@ -156,11 +177,11 @@ export default function activate(orca, locate = terminalDirectory, now = Date.no
     return reviewFile(root, path, signal, input.area)
   })
 
-  async function indexChanged({ workspaceId, root, area }, panel, signal) {
-    orca.panels.post('index.changed', { workspaceId, root, source: panel.id })
-    const view = floatingView
-    if (area !== 'staged' && panel.surface === 'editor' && view?.panelId === panel.id &&
-        view.workspaceId === workspaceId && view.root === root) {
+  async function indexChanged({ workspaceId, root, path }, panel, signal, view) {
+    const change = { workspaceId, root, source: panel.id }
+    if (view && path) change.staged = true
+    orca.panels.post('index.changed', change)
+    if (view && view === floatingView) {
       try {
         await floating.minimize(view, signal)
       } catch {
@@ -177,6 +198,7 @@ export default function activate(orca, locate = terminalDirectory, now = Date.no
       throw new Error('Выберите файлы.')
     }
     for (const path of paths) fileParams({ workspaceId, path })
+    const view = prepareStage(input, panel)
     const { root } = await focusedRepo(signal, input)
     for (const [id, editor] of dirtyEditors) {
       if (editor.expires < Date.now()) dirtyEditors.delete(id)
@@ -185,7 +207,7 @@ export default function activate(orca, locate = terminalDirectory, now = Date.no
       }
     }
     await changeFiles(root, area, paths, signal)
-    return indexChanged(input, panel, signal)
+    return indexChanged(input, panel, signal, view)
   })
 
   orca.panels.handle('draft.part', ({ revision, offset, part } = {}, { panel }) => {
@@ -210,6 +232,7 @@ export default function activate(orca, locate = terminalDirectory, now = Date.no
 
   orca.panels.handle('apply', async (input, { signal, panel }) => {
     const { path, revision } = fileParams(input)
+    const view = prepareStage(input, panel)
     const { root } = await focusedRepo(signal, input)
     if (typeof revision !== 'string' || !/^[a-f0-9]{64}$/.test(revision)) {
       throw new Error('Откройте свежий diff.')
@@ -228,6 +251,6 @@ export default function activate(orca, locate = terminalDirectory, now = Date.no
       path, area: input.area, revision, values: params.values, metadata: params.metadata === true,
       remove: params.remove === true, resolved: params.resolved
     }, signal)
-    return indexChanged(input, panel, signal)
+    return indexChanged(input, panel, signal, view)
   })
 }

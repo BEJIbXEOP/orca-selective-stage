@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "selective-stage",
   "name": "Selective Stage",
-  "version": "2.4.0",
+  "version": "2.5.0",
   "description": "Review local Git changes side by side, stage individual lines and resolve conflicts in a three-way editor.",
   "engines": {
     "orca": ">=1.4.309"
@@ -52,6 +52,24 @@
         "placeholder": "Ctrl+Alt+A",
         "maxLength": 48,
         "description": "Укажите сочетание из настроек Orca для сворачивания или переключения плавающего пространства. Плагин отправляет его через Orca CLI. Другое сочетание выполнит другую команду."
+      },
+      {
+        "key": "nextBlockShortcut",
+        "title": "Следующий необработанный блок",
+        "type": "string",
+        "default": "F7",
+        "placeholder": "F7",
+        "maxLength": 48,
+        "description": "Сочетание для перехода вперёд в diff и конфликтах. Например, F8 или Alt+Down."
+      },
+      {
+        "key": "prevBlockShortcut",
+        "title": "Предыдущий необработанный блок",
+        "type": "string",
+        "default": "Shift+F7",
+        "placeholder": "Shift+F7",
+        "maxLength": 48,
+        "description": "Сочетание для перехода назад в diff и конфликтах. Например, Shift+F8 или Alt+Up."
       },
       {
         "key": "fontFamily",

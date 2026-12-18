@@ -26,10 +26,50 @@ export function initialDraft(review) {
   }
 }
 
+// A conflict counts once, even though its two sources can be handled independently.
+export function blockProgress(review, draft) {
+  const blocks = new Map()
+  const pending = []
+  review.sections.forEach((section, index) => {
+    if (!section.block) return
+    const decision = draft.decisions[index]
+    const done = review.file.conflict
+      ? Boolean(decision.done)
+      : draft.values[index] === normalize(section.right)
+    blocks.set(index, {
+      done,
+      left: done || decision.left !== undefined,
+      right: done || decision.right !== undefined
+    })
+    if (!done) pending.push(index)
+  })
+  return { blocks, pending }
+}
+
+export function nextPending(pending, active, direction) {
+  if (direction < 0) return pending.findLast(index => index < active) ?? pending.at(-1)
+  return pending.find(index => index > active) ?? pending[0]
+}
+
 export function offsets(values) {
   const starts = [0]
   for (const value of values) starts.push(starts.at(-1) + value.length)
   return starts
+}
+
+// Keep explicit picks when editing around them, e.g. inserting a blank line
+// between the two versions. Matching a substring of a line is not enough.
+function afterEdit(section, previous, value) {
+  const next = {}
+  if (!value) return next
+  const lines = text => '\n' + (text.endsWith('\n') ? text : text + '\n')
+  for (const side of ['left', 'right']) {
+    if (previous[side] !== true) continue
+    const source = normalize(section[side])
+    if (source && lines(value).includes(lines(source))) next[side] = true
+  }
+  if (next.left && next.right) next.done = previous.done
+  return next
 }
 
 export function manualEdit(sections, draft, changes, doc) {
@@ -43,7 +83,7 @@ export function manualEdit(sections, draft, changes, doc) {
       Math.max(start, changes.mapPos(bounds[i + 1], section.block ? 1 : -1))
     const value = doc.sliceString(start, end)
     start = end
-    if (section.block && value !== draft.values[i]) decisions[i] = {}
+    if (section.block && value !== draft.values[i]) decisions[i] = afterEdit(section, decisions[i], value)
     return value
   })
   return { ...draft, values, decisions, remove: false }
@@ -76,8 +116,10 @@ export function takeLines(draft, index, target, from, to, onResult = false) {
 }
 
 export function decide(review, draft, index, side, accept) {
+  const previous = draft.decisions[index]
+  if (previous.done || previous[side] !== undefined) return draft
   const section = review.sections[index]
-  const decision = { ...draft.decisions[index], [side]: accept }
+  const decision = { ...previous, [side]: accept }
   const values = draft.values.slice()
   const decisions = draft.decisions.slice()
   let remove = draft.remove
@@ -91,6 +133,10 @@ export function decide(review, draft, index, side, accept) {
       const current = values[index]
       const separator = current && incoming && !current.endsWith('\n') ? '\n' : ''
       values[index] = current + separator + incoming
+      // A source can end mid-line even though the merged file has more context.
+      if (incoming && !incoming.endsWith('\n') && values.slice(index + 1).some(Boolean)) {
+        values[index] += '\n'
+      }
     }
   }
   decision.done = decision.left !== undefined && decision.right !== undefined

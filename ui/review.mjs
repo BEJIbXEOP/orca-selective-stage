@@ -1,7 +1,8 @@
 import { Comparison } from './comparison.mjs'
 import { followTypography } from './typography.mjs'
-import { preferences } from './preferences.mjs'
-import { decide, dirtyDrafts, draftsFor, initialDraft, isDirty, manualEdit, normalize, rows, takeLines } from '../src/draft.mjs'
+import { navigationKeys, preferences } from './preferences.mjs'
+import { eventShortcut } from '../shortcut.mjs'
+import { decide, dirtyDrafts, draftsFor, initialDraft, isDirty, manualEdit, nextPending, normalize, rows, takeLines } from '../src/draft.mjs'
 
 const ui = Object.fromEntries([...document.querySelectorAll('[id]')].map(node => [node.id, node]))
 const areas = { staged: 'Staged', unstaged: 'Unstaged', untracked: 'Untracked', conflicts: 'Conflicts' }
@@ -29,6 +30,14 @@ let folded = false
 let lastEdit = 0
 let stale = false
 let lineHeight
+let navigation
+
+function applyNavigation(settings) {
+  navigation = navigationKeys(settings)
+  for (const id of ['next', 'prev']) {
+    ui[id].title = ui[id].getAttribute('aria-label') + ' · ' + navigation[id]
+  }
+}
 
 function applyFont({ family, size, weight, height, treeFont }) {
   const style = document.body.style
@@ -59,11 +68,11 @@ function request(method, data = {}) {
   return orca.plugin.request(method, { workspaceId: workspace.workspaceId, root: workspace.root, ...data })
 }
 
-function reportDrafts() {
+function reportDrafts(preparingStage = false) {
   clearTimeout(draftTimer)
   const files = Array.from(dirtyDrafts(draftCaches), ({ root, path }) => ({ root, path }))
   if (files.length) draftTimer = setTimeout(reportDrafts, 30_000)
-  request('drafts', { files }).catch(error => notice(error.message, true))
+  request('drafts', { files, preparingStage }).catch(error => notice(error.message, true))
 }
 
 async function openTab(file) {
@@ -88,7 +97,7 @@ async function openTab(file) {
 function switchButton(area, files, bulk = false) {
   const staged = area === 'staged'
   const button = node('button', bulk ? 'bulk' : 'switch', staged ? '−' : '+')
-  button.title = (staged ? 'Unstage' : 'Stage') + (bulk ? ' all' : ' · ' + files[0].path)
+  button.title = (staged ? 'Убрать из Staged' : 'Добавить в Staged') + (bulk ? ' все показанные файлы' : ' · ' + files[0].path)
   button.setAttribute('aria-label', button.title)
   button.disabled = busy || files.some(f => f.unsupportedPath)
   button.onclick = event => {
@@ -99,6 +108,14 @@ function switchButton(area, files, bulk = false) {
   return button
 }
 
+function lineCounts({ added, removed }) {
+  const counts = node('span', 'line-counts')
+  counts.title = 'Добавлено строк: ' + added + ', удалено: ' + removed
+  counts.setAttribute('aria-label', counts.title)
+  counts.append(node('span', added ? 'added' : '', '+' + added), node('span', removed ? 'removed' : '', '−' + removed))
+  return counts
+}
+
 function folder(parent, id, label, files) {
   const details = node('details', files ? 'group' : 'folder')
   details.open = Boolean(ui.filter.value) || !collapsed.has(id)
@@ -107,7 +124,18 @@ function folder(parent, id, label, files) {
   if (files) {
     details.dataset.area = id
     summary.append(node('small', '', String(files.length)))
-    if (id !== 'conflicts') summary.append(switchButton(id, files, true))
+    if (id !== 'conflicts') {
+      if (files.some(f => f.lines) && files.every(f => f.lines || f.binary)) {
+        const total = { added: 0, removed: 0 }
+        for (const { lines } of files) {
+          if (!lines) continue
+          total.added += lines.added
+          total.removed += lines.removed
+        }
+        summary.append(lineCounts(total))
+      }
+      summary.append(switchButton(id, files, true))
+    }
   }
   details.ontoggle = () => {
     if (!details.isConnected || ui.filter.value) return
@@ -151,6 +179,12 @@ function renderTree() {
       kind.dataset.kind = file.kind
       pick.append(kind, node('span', 'label', name))
       if (drafts.get(key(file))?.dirty) pick.append(node('span', 'dirty', '●'))
+      if (file.lines) pick.append(lineCounts(file.lines))
+      else if (!file.conflict) {
+        const mark = node('span', 'line-counts', file.binary ? 'Бин.' : '—')
+        mark.title = file.binary ? 'Двоичный файл' : 'Статистика строк недоступна'
+        pick.append(mark)
+      }
       pick.onclick = () => {
         if (sidebar) return openTab(file)
         if (compact.matches) ui.layout.classList.add('collapsed')
@@ -174,32 +208,51 @@ function renderTree() {
   if (focused) [...ui.files.querySelectorAll('.file')].find(row => row.dataset.key === focused)?.firstChild.focus()
 }
 
-function unresolved() {
-  return review.sections.flatMap((s, i) => s.block && !session.draft.decisions[i].done ? [i] : [])
+function showProgress({ blocks, pending }) {
+  const total = blocks.size
+  const left = pending.length
+  ui.progress.hidden = !total
+  if (!total) return
+  const label = left ? `Осталось ${left} из ${total}` : `Готово ${total} из ${total}`
+  if (ui.progressLabel.textContent !== label) ui.progressLabel.textContent = label
+  ui.progress.classList.toggle('complete', !left)
+  ui.progress.title = (current.conflict ? 'Конфликты' : 'Блоки изменений') + ` · Обработано ${total - left} из ${total}`
+  // Show individual blocks while there is room, then switch to a continuous bar.
+  ui.meter.classList.toggle('continuous', total > 24)
+  if (total > 24) {
+    ui.meter.style.setProperty('--completed', (100 * (total - left) / total) + '%')
+    ui.meter.replaceChildren()
+  } else {
+    const segments = []
+    for (const [index, block] of blocks) {
+      const segment = node('span', block.done ? 'finished' : '')
+      segment.classList.toggle('current', index === comparison.active)
+      segments.push(segment)
+    }
+    ui.meter.replaceChildren(...segments)
+  }
 }
 
 function controls() {
   ui.refresh.disabled = busy
   ui.toolbar.hidden = !comparison
   ui.panes.hidden = !comparison
+  ui.reviewFooter.hidden = !comparison
   ui.empty.hidden = Boolean(comparison)
   if (!comparison) return
   const merge = current.conflict
   const dirty = session.dirty
-  const remaining = unresolved().length
+  const remaining = comparison.progress.pending.length
   const index = comparison.active
-  const blocks = review.sections.flatMap((s, i) => s.block ? [i] : [])
   ui.filename.textContent = ui.filename.title = current.path
-  ui.position.textContent = blocks.length ? (blocks.indexOf(index) + 1) + ' / ' + blocks.length : ''
-  ui.summary.textContent = merge ? 'Осталось ' + remaining : dirty ? 'Черновик' : ''
-  ui.summary.title = merge ? 'Примите или отклоните обе стороны каждого конфликта' : ''
-  ui.summary.classList.toggle('warn', merge ? remaining > 0 : dirty)
+  showProgress(comparison.progress)
+  ui.summary.hidden = !dirty
   ui.apply.textContent = merge ? 'Решено' : current.area === 'staged' ? 'Убрать из staged' : 'В staged'
   ui.apply.disabled = busy || stale || (merge ? remaining > 0 : !dirty)
   ui.undo.disabled = busy || !session.undo.length
   ui.redo.disabled = busy || !session.redo.length
   ui.reset.disabled = busy || !(dirty || stale)
-  ui.prev.disabled = ui.next.disabled = !blocks.length
+  ui.prev.disabled = ui.next.disabled = busy || !remaining
   ui.close.disabled = busy
   ui.resolve.hidden = !merge || index < 0
   ui.resolve.textContent = session.draft.decisions[index]?.done ? '✓ Разобран' : 'Отметить решённым'
@@ -222,7 +275,7 @@ function showDraft() {
   if (session.dirty || session.redo.length || session.undo.length) drafts.set(key(current), session)
   else drafts.delete(key(current))
   if (Boolean(wasDirty) !== session.dirty) {
-    reportDrafts()
+    reportDrafts(session.dirty && current.area !== 'staged')
     renderTree()
   }
   comparison.draw(session.draft, folded)
@@ -282,18 +335,18 @@ const actions = {
     update({ ...session.draft, values, decisions })
   },
   decide(index, side, accept) {
+    const draft = decide(review, session.draft, index, side, accept)
+    if (draft === session.draft) return
     comparison.active = index
-    update(decide(review, session.draft, index, side, accept))
+    update(draft)
   }
 }
 
 function jump(direction) {
   if (!comparison) return
-  const all = review.sections.flatMap((s, i) => s.block ? [i] : [])
-  if (!all.length) return
-  const targets = current.conflict && unresolved().length ? unresolved() : all
-  if (direction < 0) targets.reverse()
-  comparison.jump(targets.find(i => (i - comparison.active) * direction > 0) ?? targets[0])
+  const target = nextPending(comparison.progress.pending, comparison.active, direction)
+  if (target === undefined) return
+  comparison.jump(target)
   controls()
 }
 
@@ -389,7 +442,8 @@ async function refresh(target = current, message = '', poll = false, force = fal
       if (sidebar) params.watch = true
       if (force) params.force = true
       if (!sidebar && current) {
-        params.ifChanged.current = { path: current.path, area: current.area, stamp: currentStamp }
+        params.ifChanged.current = { path: current.path, area: current.area, stamp: currentStamp,
+          focused: document.hasFocus() && !document.hidden && !stale }
       }
     }
     const result = await request('list', params)
@@ -401,6 +455,7 @@ async function refresh(target = current, message = '', poll = false, force = fal
       if (!sidebar) drafts = draftsFor(draftCaches, result)
       ui.filter.value = ''
       collapsed.clear()
+      collapsed.add('staged')
       target = result.selection
     }
     workspace = result
@@ -442,7 +497,7 @@ async function refresh(target = current, message = '', poll = false, force = fal
     }
     if (target?.token) ui.layout.classList.add('collapsed')
     const movedFile = poll && !switched && target && files.find(f => f.path === target.path)
-    await openFile(found || movedFile || files[0], message)
+    await openFile(found || movedFile || files.find(file => !collapsed.has(file.area)) || files[0], message)
   } catch (error) {
     if (id !== generation) return
     if (sidebar) {
@@ -560,12 +615,21 @@ ui.fold.onclick = () => {
   showDraft()
 }
 ui.close.onclick = () => openFile(following())
+const navigationPressed = new Set()
+window.addEventListener('blur', () => navigationPressed.clear())
+document.addEventListener('keyup', event => {
+  // Don't let the caret position undo a jump, even if a modifier was released first.
+  if (navigationPressed.delete(event.code || event.key)) event.stopPropagation()
+}, true)
 document.addEventListener('keydown', event => {
   if (!comparison || busy || ui.preferences.open || event.target.closest('input,textarea,select,.find-panel')) return
   const mod = event.ctrlKey || event.metaKey
   if (mod && event.code === 'KeyF' && folded) ui.fold.click()
-  if (event.key === 'F7') jump(event.shiftKey ? -1 : 1)
-  else if (mod && event.key === 'Enter') apply()
+  const chord = eventShortcut(event)
+  if (chord === navigation.next || chord === navigation.prev) {
+    navigationPressed.add(event.code || event.key)
+    jump(chord === navigation.prev ? -1 : 1)
+  } else if (mod && event.key === 'Enter') apply()
   else if (mod && event.code === 'KeyZ') event.shiftKey ? ui.redo.click() : ui.undo.click()
   else if (mod && event.code === 'KeyY') ui.redo.click()
   else return
@@ -578,7 +642,10 @@ async function start() {
   // can wait forever because there is no editor document to deliver.
   sidebar = await orca.plugin.request('surface') === 'panel'
   if (orca.settings) preferences(orca.settings, ui)
-  followTypography(orca, applyFont)
+  followTypography(orca, (font, settings) => {
+    applyFont(font)
+    applyNavigation(settings)
+  })
   if (sidebar) {
     document.body.classList.add('sidebar')
     ui.filter.before(ui.notice)
@@ -591,6 +658,9 @@ async function start() {
       if (focused && (!document.hasFocus() || queuedSelection || ui.preferences.open || !busy)) return
       return orca.plugin.request('floating.ready', { id, token }).catch(() => {})
     })
+    window.addEventListener('blur', () => {
+      if (token) orca.plugin.request('floating.blur').catch(() => {})
+    })
     window.addEventListener('pagehide', () => {
       if (workspace) request('drafts', { files: [] }).catch(() => {})
     })
@@ -600,8 +670,13 @@ async function start() {
       else refresh(selection)
     })
   }
-  orca.plugin.on('index.changed', ({ workspaceId, root, source }) => {
-    if (workspace?.workspaceId === workspaceId && workspace.root === root && workspace.caller !== source) refresh()
+  orca.plugin.on('index.changed', ({ workspaceId, root, source, staged }) => {
+    if (workspace?.workspaceId !== workspaceId || workspace.root !== root) return
+    if (workspace.caller !== source) refresh()
+    else if (busy && staged) {
+      ui.summary.hidden = true
+      ui.apply.textContent = current.conflict ? '✓ Решено' : '✓ В staged'
+    }
   })
   orca.on('workspace.changed', ({ context }) => {
     if (context?.workspaceId !== workspace?.workspaceId) refresh()

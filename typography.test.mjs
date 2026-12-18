@@ -2,10 +2,32 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { followTypography, typography } from './ui/typography.mjs'
+import { navigationKeys } from './ui/preferences.mjs'
+import { eventShortcut, navigationShortcut } from './shortcut.mjs'
 
 const editor = { cssFontFamily: '"Example Mono", monospace', fontSize: 16, fontWeight: '550', lineHeight: 24 }
 const manifest = JSON.parse(readFileSync(new URL('./orca-plugin.json', import.meta.url), 'utf8'))
 const defaults = Object.fromEntries(manifest.contributes.settings.map(item => [item.key, item.default]))
+
+test('block shortcuts have independent defaults and reject duplicate or unsafe bindings', () => {
+  const original = { next: 'F7', prev: 'Shift+F7' }
+  assert.deepEqual(navigationKeys(), original)
+  assert.deepEqual(navigationKeys({ nextBlockShortcut: 'alt + down' }), { ...original, next: 'Alt+Down' })
+  assert.deepEqual(navigationKeys({ nextBlockShortcut: 'shift+f7' }), original)
+  assert.deepEqual(navigationKeys({ nextBlockShortcut: 'ctrl+shift+j', prevBlockShortcut: 'Shift+Ctrl+J' }), original)
+  assert.equal(navigationShortcut('CmdOrCtrl+J', true), 'Cmd+J')
+  for (const key of ['Ctrl+Enter', 'Cmd+Shift+Z', 'Ctrl+F', 'Shift+J', 'j', 'Ctrl+Ctrl+K']) {
+    assert.equal(navigationShortcut(key), null)
+  }
+})
+
+test('navigation uses physical letter keys and matches all modifiers exactly', () => {
+  assert.equal(eventShortcut({ key: 'л', code: 'KeyK', ctrlKey: true }), 'Ctrl+K')
+  assert.equal(eventShortcut({ key: 'F7', shiftKey: true }), 'Shift+F7')
+  assert.equal(eventShortcut({ code: 'F7', altKey: true }), 'Alt+F7')
+  assert.equal(eventShortcut({ code: 'ArrowUp', altKey: true }), 'Alt+Up')
+  assert.equal(eventShortcut({ code: 'F7', isComposing: true }), null)
+})
 
 test('default settings follow Orca, including variable font weights and zoom', () => {
   assert.deepEqual(typography(editor, defaults), {

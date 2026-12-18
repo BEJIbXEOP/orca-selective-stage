@@ -1,10 +1,20 @@
 import manifest from '../orca-plugin.json' with { type: 'json' }
-import { shortcut } from '../shortcut.mjs'
+import { eventShortcut, navigationShortcut, shortcut } from '../shortcut.mjs'
+
+const defaults = Object.fromEntries(manifest.contributes.settings.map(spec => [spec.key, spec.default]))
+const mac = globalThis.navigator?.platform?.startsWith('Mac')
+
+export function navigationKeys(values = {}) {
+  const next = navigationShortcut(values.nextBlockShortcut, mac) ?? defaults.nextBlockShortcut
+  const prev = navigationShortcut(values.prevBlockShortcut, mac) ?? defaults.prevBlockShortcut
+  return next === prev ? { next: defaults.nextBlockShortcut, prev: defaults.prevBlockShortcut } : { next, prev }
+}
 
 // Use the same keys, permitted values and defaults as Orca's plugin detail page.
 export function preferences(settings, ui) {
   ui.pluginVersion.textContent = 'v' + manifest.version
   const controls = new Map()
+  let saved = defaults
   function status(text, error = false) {
     ui.saveStatus.textContent = text
     ui.saveStatus.classList.toggle('error', error)
@@ -19,9 +29,10 @@ export function preferences(settings, ui) {
     try {
       const values = await settings.get()
       if (id !== revision) return
+      saved = { ...defaults, ...values }
       for (const [spec, field] of controls) {
         if (field !== document.activeElement || field.type !== 'text') {
-          assign(field, values[spec.key] ?? spec.default)
+          assign(field, saved[spec.key])
         }
       }
       ui.fields.inert = false
@@ -44,9 +55,14 @@ export function preferences(settings, ui) {
       field.placeholder = spec.placeholder
       field.maxLength = spec.maxLength
     }
-    if (spec.key === 'minimizeShortcut') {
+    const navigation = spec.key === 'nextBlockShortcut' || spec.key === 'prevBlockShortcut'
+    if (navigation || spec.key === 'minimizeShortcut') {
       field.addEventListener('keydown', event => {
-        if (event.key === 'Enter') field.blur()
+        if (navigation && (/^F\d+$/.test(event.key) || event.altKey && event.key.startsWith('Arrow'))) {
+          event.preventDefault()
+          field.value = eventShortcut(event)
+          field.dispatchEvent(new Event('change'))
+        } else if (event.key === 'Enter') field.blur()
       })
     }
     if (field.type === 'checkbox') label.prepend(field)
@@ -62,7 +78,16 @@ export function preferences(settings, ui) {
       ++revision
       let value = spec.enum ? spec.enum[field.selectedIndex] :
         field.type === 'checkbox' ? field.checked : field.value.trim()
-      if (spec.key === 'minimizeShortcut') {
+      if (navigation) {
+        value = navigationShortcut(value || spec.default, mac)
+        const other = spec.key === 'nextBlockShortcut' ? 'prevBlockShortcut' : 'nextBlockShortcut'
+        if (!value || value === (navigationShortcut(saved[other], mac) ?? defaults[other])) {
+          status(value ? 'Для переходов нужны разные сочетания.' : 'Укажите свободное сочетание, например F8 или Alt+Down.', true)
+          field.value = saved[spec.key]
+          return
+        }
+        field.value = value
+      } else if (spec.key === 'minimizeShortcut') {
         value = shortcut(value || spec.default)
         if (!value) {
           status('Нужно одно сочетание, например Ctrl+Alt+A. Изменение не сохранено.', true)
@@ -74,6 +99,7 @@ export function preferences(settings, ui) {
       status('Сохранение…')
       try {
         await settings.set(spec.key, value)
+        saved[spec.key] = value
         status('Сохранено в Orca')
       } catch (error) {
         await load()

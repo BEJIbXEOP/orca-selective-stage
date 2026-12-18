@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { chmod, mkdir, mkdtemp, readFile, rm, unlink, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, readFile, rm, symlink, unlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -32,6 +32,50 @@ async function repository(t) {
 
 const edits = (view, map) => view.sections.map((section) => normalize(map(section) ?? section.result))
 const normalize = (text) => text.replace(/\r\n?/g, '\n')
+
+test('tree counts separate staged from unstaged lines for the same path and handle deletions', async t => {
+  const { root, git, put } = await repository(t)
+  const name = 'путь\tс\nпробелом'
+  await put(name, 'one\ntwo\nthree\n')
+  await put('deleted', 'a\nb')
+  git('add', '--', name, 'deleted')
+  assert.deepEqual((await listFiles(root)).files.find(f => f.path === name).lines, { added: 3, removed: 0 })
+  git('commit', '-qm', 'initial')
+  await put(name, 'ONE\ntwo\nthree\nfour\n')
+  git('add', '--', name)
+  await put(name, 'ONE\nfour\n')
+  await unlink(join(root, 'deleted'))
+  const index = git('ls-files', '--stage')
+  const { files } = await listFiles(root)
+  assert.deepEqual(files.find(f => f.path === name && f.area === 'staged').lines, { added: 2, removed: 1 })
+  assert.deepEqual(files.find(f => f.path === name && f.area === 'unstaged').lines, { added: 0, removed: 2 })
+  assert.deepEqual(files.find(f => f.path === 'deleted').lines, { added: 0, removed: 2 })
+  assert.equal(git('ls-files', '--stage'), index)
+})
+
+test('new files count trailing lines, refresh cached counts and skip binary data and links', async t => {
+  const { root, put, git } = await repository(t)
+  const cache = new Map()
+  await put('lines', 'one\r\n\r\ntwo')
+  await put('empty', '')
+  await put('binary', 'one\0two\n')
+  if (process.platform !== 'win32') await symlink('lines', join(root, 'link'))
+  const scan = async () => Object.fromEntries((await listFiles(root, undefined, cache)).files.map(f => [f.path, f]))
+  const files = await scan()
+  assert.deepEqual(files.lines.lines, { added: 3, removed: 0 })
+  assert.deepEqual(files.empty.lines, { added: 0, removed: 0 })
+  assert.equal(files.binary.binary, true)
+  assert.equal(files.binary.lines, undefined)
+  assert.equal(files.link?.lines, undefined)
+  assert.equal(git('ls-files'), '')
+  assert.deepEqual(await scan(), files)
+  await put('lines', 'one\n')
+  git('add', 'binary')
+  const changed = await scan()
+  assert.deepEqual(changed.lines.lines, { added: 1, removed: 0 })
+  assert.equal(changed.binary.binary, true)
+  assert.equal(cache.has(join(root, 'binary')), false)
+})
 
 test('stage and unstage never change unselected descendants of a replaced file', async t => {
   const { root, git, put, commit } = await repository(t)

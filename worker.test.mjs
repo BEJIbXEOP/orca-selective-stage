@@ -121,6 +121,23 @@ test('worktree scans find new files, deletions and edits without running on ever
   assert.equal(await call('list', pollInput(forced)), null)
 })
 
+test('line counts refresh without a status change or an index write', async t => {
+  let time = 0
+  const { call, root } = await setup(t, undefined, () => time)
+  await writeFile(join(root, 'new'), 'first line\n')
+  const first = await call('list')
+  await writeFile(join(root, 'new'), 'first line\nsecond line\n')
+  await writeFile(join(root, 'file'), 'worktree\nmore\n')
+  time += 1600
+  const next = await call('list', pollInput(first))
+  assert.notEqual(next.treeId, first.treeId)
+  assert.deepEqual(next.files.find(f => f.area === 'untracked').lines, { added: 2, removed: 0 })
+  assert.deepEqual(next.files.find(f => f.area === 'unstaged').lines, { added: 2, removed: 1 })
+  assert.deepEqual(next.files.find(f => f.area === 'staged').lines, { added: 1, removed: 0 })
+  time += 1600
+  assert.equal(await call('list', pollInput(next)), null)
+})
+
 test('an open diff notices changes with the same status, while the sidebar stays still', async t => {
   const { call, root, git } = await setup(t, undefined, () => 0)
   const first = await call('list')
@@ -171,6 +188,27 @@ test('clicks reuse one native editor and deliver the exact area on cold and warm
   assert.equal(git('status', '--porcelain', '-uall'), before)
 })
 
+test('only the focused matching floating diff refreshes window discovery while polling', async t => {
+  const checks = []
+  const { call } = await setup(t, undefined, undefined, {
+    open: async () => ({ panelId: 'editor', token: 'float' }),
+    prepare: view => checks.push(view)
+  })
+  const file = { path: 'file', area: 'unstaged' }
+  await call('open', file)
+  const tree = await call('list', { token: 'float' }, 'editor')
+  const poll = (current, token = 'float', surface = 'editor') =>
+    call('list', { token, ifChanged: { ...tree, current: { ...file, focused: true, ...current } } }, surface)
+  await poll({ focused: false })
+  await poll({ area: 'staged' })
+  await poll({}, 'other')
+  await poll({}, 'float', 'panel')
+  assert.equal(checks.length, 1)
+  await poll({})
+  assert.equal(checks.length, 2)
+  assert.equal(checks[0], checks[1])
+})
+
 test('only positive writes from the floating editor minimize, after notifying the sidebar', async t => {
   let count = 0
   const { call, events, opened, git } = await setup(t, undefined, undefined, {
@@ -190,6 +228,7 @@ test('only positive writes from the floating editor minimize, after notifying th
   await assert.rejects(call('apply', { ...file, revision: '0'.repeat(64), draft }, 'editor'))
   assert.equal(count, 0)
   assert.deepEqual(await call('apply', { ...file, revision, draft }, 'editor'), { ok: true })
+  assert.equal(events.at(-1).data.staged, true)
   assert.equal(git('show', ':file'), 'partial\n')
   assert.equal(count, 1)
   const action = { paths: ['file'], area: 'unstaged' }
@@ -257,6 +296,59 @@ test('an empty overlay needs a visible matching document and only its temporary 
   assert.deepEqual(calls[3].slice(-2), ['--page', 'temporary'])
 })
 
+test('long reviews reuse a fresh check during renewal and discard it on blur', async () => {
+  const editor = { panelId: 'editor', token: 'test' }
+  const app = { pid: 123 }
+  let time = 0
+  let checks = 0
+  let sent = 0
+  let ready, pending, blur
+  const view = floatingEditor({
+    settings: { get: async () => ({ autoMinimize: true, diffTarget: 'floating', minimizeShortcut: 'Ctrl+Alt+A' }) },
+    panels: {
+      handle: (_, fn) => { ready = fn },
+      post(_, check) {
+        if (blur) view.invalidate(editor)
+        ready(check, { panel: { id: editor.panelId, surface: 'editor' } })
+      }
+    }
+  }, async args => {
+    if (args[0] === 'status') return { app }
+    if (args[1] === 'hotkey') { sent++; return }
+    assert.equal(args[1], 'list-windows')
+    checks++
+    if (pending) await pending
+    return { windows: [{ index: 0, app }] }
+  }, undefined, undefined, () => time)
+  const tick = () => new Promise(resolve => setImmediate(resolve))
+  for (; time < 60_000; time += 1000) {
+    view.prepare(editor)
+    await tick()
+  }
+  assert.equal(checks, 5)
+  let finish
+  pending = new Promise(resolve => { finish = resolve })
+  view.prepare(editor)
+  await tick()
+  const saving = view.minimize(editor)
+  await tick()
+  assert.equal(checks, 6)
+  assert.equal(sent, 1)
+  finish()
+  await saving
+  await tick()
+  view.prepare(editor)
+  await tick()
+  assert.equal(checks, 7)
+  blur = true
+  await view.minimize(editor)
+  assert.equal(sent, 1)
+  blur = false
+  await view.minimize(editor)
+  assert.equal(checks, 8)
+  assert.equal(sent, 2)
+})
+
 test('a configured chord is sent only to a single visible Orca window with the same focused diff', async () => {
   const settings = { diffTarget: 'floating', autoMinimize: true, minimizeShortcut: 'ctrl + Shift + f8' }
   let ready
@@ -274,11 +366,18 @@ test('a configured chord is sent only to a single visible Orca window with the s
     }
   }
   const sent = []
+  const discovery = []
   const app = { pid: 123 }
   const windows = [{ index: 0, app, isMinimized: false, isOffscreen: false }]
   const view = floatingEditor(orca, async args => {
-    if (args[0] === 'status') return { app }
-    if (args[1] === 'list-windows') return { windows }
+    if (args[0] === 'status') {
+      discovery.push('status')
+      return { app }
+    }
+    if (args[1] === 'list-windows') {
+      discovery.push('list-windows')
+      return { windows }
+    }
     sent.push(args)
   })
   const editor = { panelId: 'editor', token: 'test' }
@@ -291,9 +390,26 @@ test('a configured chord is sent only to a single visible Orca window with the s
   await assert.rejects(view.minimize(editor))
   windows.pop()
   assert.equal(sent.length, 0)
+  discovery.length = 0
+  settings.minimizeShortcut = 'Ctrl+Alt+A'
+  view.prepare(editor)
+  view.prepare(editor)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(discovery, ['status', 'list-windows'])
+  assert.equal(sent.length, 0)
+  settings.minimizeShortcut = 'ctrl + Shift + f8'
   await view.minimize(editor)
+  assert.deepEqual(discovery, ['status', 'list-windows'])
   assert.deepEqual(sent, [['computer', 'hotkey', '--app', 'pid:123', '--window-index', '0',
-    '--key', 'Ctrl+Shift+F8', '--no-screenshot']])
+    '--key', 'Ctrl+Shift+F8', '--session', 'selective-stage', '--no-screenshot']])
+  view.prepare(editor)
+  await new Promise(resolve => setImmediate(resolve))
+  view.invalidate(editor)
+  discovery.length = 0
+  focused = false
+  await view.minimize(editor)
+  assert.deepEqual(discovery, ['status', 'list-windows'])
+  assert.equal(sent.length, 1)
   assert.equal(shortcut('Ctrl+Alt+A'), 'Ctrl+Alt+A')
   for (const invalid of ['a', '--restore-window', 'Ctrl++A', 'Alt+Alt+A', 'Ctrl+X Ctrl+V', 'Ctrl+']) {
     assert.equal(shortcut(invalid), null)

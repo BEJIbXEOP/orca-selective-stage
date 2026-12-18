@@ -20,7 +20,7 @@ async function local(args, signal) {
 
 // file open can return opened:true before Orca has actually mounted an editor.
 // Wait for our own document in a visible editor, not just for a successful CLI exit.
-export function floatingEditor(orca, invoke = local, home = homedir(), waitMs = 1100) {
+export function floatingEditor(orca, invoke = local, home = homedir(), waitMs = 1100, now = Date.now) {
   const waiting = new Map()
   orca.panels.handle('floating.ready', ({ id, token }, { panel }) => {
     const pending = waiting.get(id)
@@ -80,21 +80,54 @@ export function floatingEditor(orca, invoke = local, home = homedir(), waitMs = 
     return { token: tab.token, panelId }
   }
 
+  async function windowTarget(signal) {
+    const { app } = await invoke(['status'], signal)
+    if (!Number.isSafeInteger(app?.pid) || app.pid <= 0) throw new Error('Orca недоступна.')
+    const targetApp = 'pid:' + app.pid
+    const { windows } = await invoke(['computer', 'list-windows', '--app', targetApp], signal)
+    if (windows.length !== 1 || windows[0].app.pid !== app.pid || windows[0].index !== 0 ||
+        windows[0].isMinimized || windows[0].isOffscreen) throw new Error('Нет однозначного окна Orca.')
+    return targetApp
+  }
+
+  // The focused editor's existing poll refreshes discovery just before expiry.
+  // Keep the previous check usable during refresh, never beyond its 15 s limit.
+  let prepared
+  function prepare(editor) {
+    const start = now()
+    if (prepared?.editor !== editor) prepared = { editor }
+    const slot = prepared
+    if (slot.pending || start < slot.refreshAt) return
+    slot.refreshAt = start + 12_000
+    slot.pending = orca.settings.get().then(settings =>
+      settings.autoMinimize && settings.diffTarget === 'floating' ? windowTarget() : null
+    ).catch(() => null).then(target => {
+      slot.target = target
+      slot.expires = start + 15_000
+      slot.pending = null
+      return target
+    })
+  }
+
+  function invalidate(editor) {
+    if (prepared?.editor === editor) prepared = undefined
+  }
+
   async function minimize(editor, signal) {
     const settings = await orca.settings.get()
     if (!settings.autoMinimize || settings.diffTarget !== 'floating') return
     const key = shortcut(settings.minimizeShortcut)
     if (!key) throw new Error('Проверьте сочетание для сворачивания.')
-    const { app } = await invoke(['status'], signal)
-    if (!Number.isSafeInteger(app?.pid) || app.pid <= 0) throw new Error('Orca недоступна.')
-    const targetApp = ['--app', 'pid:' + app.pid]
-    const { windows } = await invoke(['computer', 'list-windows', ...targetApp], signal)
-    if (windows.length !== 1 || windows[0].app.pid !== app.pid || windows[0].index !== 0 ||
-        windows[0].isMinimized || windows[0].isOffscreen) throw new Error('Нет однозначного окна Orca.')
-    // Re-check the actual editor after CLI discovery. Never restore a window or
-    // retry a toggle: the first invocation may already have hidden the overlay.
+    const cached = prepared?.editor === editor ? prepared : null
+    const valid = cached?.target && now() < cached.expires
+    const targetApp = valid ? cached.target : await cached?.pending ?? await windowTarget(signal)
+    // Never restore a window or retry a toggle. The first call may have hidden it.
     if (!await visible(editor.token, signal, 350, editor.panelId)) return
-    await invoke(['computer', 'hotkey', ...targetApp, '--window-index', '0', '--key', key, '--no-screenshot'], signal)
+    if (cached && (prepared !== cached || (valid && cached.target !== targetApp))) return
+    invalidate(editor)
+    // A named snapshot session skips CLI discovery of the enclosing worktree.
+    await invoke(['computer', 'hotkey', '--app', targetApp, '--window-index', '0', '--key', key,
+      '--session', 'selective-stage', '--no-screenshot'], signal)
   }
-  return { open, minimize }
+  return { open, prepare, invalidate, minimize }
 }

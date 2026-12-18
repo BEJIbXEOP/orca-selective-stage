@@ -1,23 +1,24 @@
 import { Decoration, EditorView, WidgetType } from '@codemirror/view'
 import { diffWordsWithSpace } from 'diff'
 import { codeEditor, decorationLayer } from '../src/editor.mjs'
-import { normalize, offsets, rows } from '../src/draft.mjs'
+import { blockProgress, normalize, offsets, rows } from '../src/draft.mjs'
 import { paneSearch } from './search.mjs'
 
 const layout = decorationLayer()
 
 class Space extends WidgetType {
-  constructor(count, height, expand) {
+  constructor(count, height, expand, handled = false) {
     super()
     this.count = count
     this.height = height
     this.expand = expand
+    this.handled = handled
   }
   get estimatedHeight() { return (this.expand ? 1 : this.count) * this.height }
   toDOM() {
     const element = document.createElement(this.expand ? 'button' : 'div')
     element.style.height = this.estimatedHeight + 'px'
-    element.className = this.expand ? 'folded' : 'spacer'
+    element.className = this.expand ? 'folded' : this.handled ? 'spacer handled' : 'spacer'
     if (this.expand) {
       element.textContent = '···  ' + this.count + ' строк  ···'
       element.onclick = this.expand
@@ -52,24 +53,27 @@ function decorate(pane, block, index, info, color, other, expand) {
       .range(doc.line(first).from, doc.line(last).to))
     return
   }
+  const handled = info.status?.[pane.key]
   if (block) {
     let pos = start
-    for (const row of rows(text)) {
-      marks.push(Decoration.line({ class: 'marked ' + color }).range(doc.lineAt(pos).from))
+    const picked = pane.key === 'right' ? info.picked : null
+    for (const [line, row] of rows(text).entries()) {
+      const tone = handled || picked?.has(line) ? 'handled' : color
+      marks.push(Decoration.line({ class: 'marked ' + tone }).range(doc.lineAt(pos).from))
       pos += row.length
     }
-    wordMarks(text, other, start, marks)
+    if (!handled) wordMarks(text, other, start, marks)
   }
   const gap = info.size - count
   if (gap > 0) {
     const side = end === doc.length && end > 0 && doc.lineAt(end).length > 0 ? 1 : -1
-    marks.push(Decoration.widget({ block: true, widget: new Space(gap, info.height), side }).range(end))
+    marks.push(Decoration.widget({ block: true, widget: new Space(gap, info.height, null, handled), side }).range(end))
   }
 }
 
 const icons = {
-  take: 'M4 4l8 8-8 8 M13 4l8 8-8 8',
-  revert: 'M3 20v-3a7 7 0 0 1 7-7h11 M15 4l6 6-6 6',
+  take: 'M4 5l7 7-7 7 M13 5l7 7-7 7',
+  revert: 'M4 19v-2a7 7 0 0 1 7-7h9 M14 4l6 6-6 6',
   accept: 'M4 12l5 5L20 6',
   reject: 'M6 6l12 12 M18 6L6 18'
 }
@@ -84,7 +88,8 @@ function blockButton(parent, icon, title, action, disabled = false) {
   svg.setAttribute('viewBox', '0 0 24 24')
   svg.setAttribute('aria-hidden', 'true')
   const path = document.createElementNS(svg.namespaceURI, 'path')
-  path.setAttribute('d', icons[icon])
+  path.setAttribute('d', icons[icon === 'append' ? 'take' : icon])
+  if (icon === 'append') path.setAttribute('transform', 'rotate(30 12 12)')
   svg.append(path)
   button.append(svg)
   button.onclick = action
@@ -102,7 +107,6 @@ export class Comparison {
     this.panes = []
     this.rails = []
     this.expanded = new Set()
-    this.active = review.sections.findIndex(section => section.block)
     parent.replaceChildren()
     parent.classList.toggle('merge', this.merge)
     const search = paneSearch()
@@ -149,8 +153,13 @@ export class Comparison {
       if (key === 'result') this.result = pane
       const scroller = pane.view.scrollDOM
       scroller.addEventListener('scroll', () => this.scroll(scroller.scrollTop))
-      code.addEventListener('pointerup', () => requestAnimationFrame(() => this.select(pane)))
-      code.addEventListener('keyup', () => this.select(pane))
+      code.addEventListener('pointerup', () => {
+        cancelAnimationFrame(this.selectionFrame)
+        this.selectionFrame = requestAnimationFrame(() => this.select(pane))
+      })
+      code.addEventListener('keyup', event => {
+        if (!/^F\d+$/.test(event.key) && !['Shift', 'Control', 'Alt', 'Meta'].includes(event.key)) this.select(pane)
+      })
     }
   }
 
@@ -187,6 +196,7 @@ export class Comparison {
   }
 
   jump(index) {
+    cancelAnimationFrame(this.selectionFrame)
     this.activate(index)
     this.scroll(Math.max(0, this.positions[index] - 4 * this.height))
   }
@@ -207,6 +217,8 @@ export class Comparison {
 
   draw(draft, folded) {
     const height = this.height
+    this.progress = blockProgress(this.review, draft)
+    this.active ??= this.progress.pending[0] ?? this.progress.blocks.keys().next().value ?? -1
     this.updating = true
     this.selection = null
     const { view } = this.result
@@ -228,16 +240,18 @@ export class Comparison {
         const continued = p.values[i] && p.view.state.doc.lineAt(start).from !== start
         return [p.key, rows(p.values[i]).length - (continued ? 1 : 0)]
       }))
-      const size = Math.max(...Object.values(counts))
+      // A taken deletion leaves both texts empty. Keep a row for the revert button.
+      const size = Math.max(section.block ? 1 : 0, ...Object.values(counts))
       const fold = folded && !section.block && !this.expanded.has(i) && size > 9 &&
         this.panes.every(p => p.values[i] === draft.values[i] && p.view.state.doc.lineAt(p.starts[i]).from === p.starts[i])
-      const info = { counts, size, fold, height }
-      this.positions.push(top)
       const decision = draft.decisions[i]
-      const done = decision.done
+      const status = this.progress.blocks.get(i)
+      const picked = decision.picked && new Set(decision.picked)
+      const info = { counts, size, fold, height, status, picked }
+      this.positions.push(top)
       const before = this.unstage ? section.right : section.result
       const after = this.unstage ? section.result : section.right
-      const color = this.merge ? (done ? 'done' : 'conflict') :
+      const color = this.merge ? (status?.done ? 'done' : 'conflict') :
         !before ? 'add' : !after ? 'del' : 'change'
       for (const pane of this.panes) {
         const other = pane === this.result ? normalize(section.right) : draft.values[i] || normalize(section[pane.key === 'left' ? 'right' : 'left'])
@@ -252,7 +266,7 @@ export class Comparison {
           const right = this.panes[rail + 1]
           const side = left === this.result ? right.key : left.key
           const join = document.createElement('div')
-          join.className = 'join ' + color
+          join.className = 'join ' + (status[side] ? 'handled' : color)
           join.dataset.index = i
           join.style.top = top + 'px'
           join.style.height = Math.max(1, size) * height + 'px'
@@ -260,12 +274,18 @@ export class Comparison {
           join.style.setProperty('--end', Math.max(2, counts[right.key] * height) + 'px')
           if (this.merge) {
             const name = side === 'left' ? 'локальную версию' : 'внешнюю версию'
-            const locked = Boolean(done || decision[side] !== undefined)
-            blockButton(join, decision[side] === true ? 'accept' : 'take', 'Принять ' + name,
+            const locked = status[side]
+            const append = !locked && !this.review.leftMissing && !this.review.rightMissing &&
+              draft.values[i] && section[side]
+            const icon = decision[side] === true ? 'accept' : append ? 'append' : 'take'
+            const title = append ? 'Добавить ' + name + ' после текущего текста блока' : 'Принять ' + name
+            if (append) join.style.setProperty(side === 'left' ? '--end-top' : '--start-top',
+              Math.max(0, counts.result * height - 2) + 'px')
+            blockButton(join, icon, title,
               () => this.actions.decide(i, side, true), locked)
             blockButton(join, 'reject', 'Отклонить ' + name, () => this.actions.decide(i, side, false), locked)
           } else {
-            const equal = draft.values[i] === normalize(section.right)
+            const equal = status.done
             blockButton(join, equal ? 'revert' : 'take', equal ? 'Вернуть блок' : 'Взять блок в черновик',
               () => this.actions.take(i, equal))
           }
@@ -281,6 +301,7 @@ export class Comparison {
   }
 
   destroy() {
+    cancelAnimationFrame(this.selectionFrame)
     for (const pane of this.panes) pane.destroy()
     this.parent.replaceChildren()
   }
