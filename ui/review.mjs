@@ -1,7 +1,7 @@
 import { Comparison } from './comparison.mjs'
 import { followTypography } from './typography.mjs'
-import { navigationKeys, preferences } from './preferences.mjs'
-import { eventShortcut } from '../shortcut.mjs'
+import { navigationKeys, preferences, sourceClickBinding } from './preferences.mjs'
+import { eventShortcut, matchesSourceClick } from '../shortcut.mjs'
 import { decide, dirtyDrafts, draftsFor, initialDraft, isDirty, manualEdit, nextPending, normalize, rows, takeLines } from '../src/draft.mjs'
 
 const ui = Object.fromEntries([...document.querySelectorAll('[id]')].map(node => [node.id, node]))
@@ -22,6 +22,7 @@ let review
 let comparison
 let session
 let busy = false
+let openingSource = false
 let pendingLists = 0
 let pendingReviews = 0
 let currentStamp = ''
@@ -31,9 +32,20 @@ let lastEdit = 0
 let stale = false
 let lineHeight
 let navigation
+let sourceClick = sourceClickBinding()
 
 function applyNavigation(settings) {
   navigation = navigationKeys(settings)
+  ui.editorName.textContent = settings?.treeEditor === 'solid' ? 'Solid Syntax' : 'Orca · Source'
+  const binding = sourceClickBinding(settings)
+  if (binding.key !== sourceClick.key) {
+    sourceClick = binding
+    if (workspace) renderTree()
+  }
+  const f4 = navigation.next !== 'F4' && navigation.prev !== 'F4'
+  ui.source.title = 'Открыть рабочий файл в редакторе Orca' + (f4 ? ' · F4' : '')
+  if (f4) ui.source.setAttribute('aria-keyshortcuts', 'F4')
+  else ui.source.removeAttribute('aria-keyshortcuts')
   for (const id of ['next', 'prev']) {
     ui[id].title = ui[id].getAttribute('aria-label') + ' · ' + navigation[id]
   }
@@ -74,6 +86,51 @@ function reportDrafts(preparingStage = false) {
   if (files.length) draftTimer = setTimeout(reportDrafts, 30_000)
   request('drafts', { files, preparingStage }).catch(error => notice(error.message, true))
 }
+
+async function openSource(file, position) {
+  if (busy || openingSource || !file || file.unsupportedPath) return
+  const origin = workspace
+  openingSource = true
+  ui.source.disabled = true
+  try {
+    const result = await request('source', { path: file.path, area: file.area, ...(position && { position }) })
+    if (result?.fallback && origin.root === workspace?.root) notice(result.fallback)
+  } catch (error) {
+    if (origin.workspaceId === workspace?.workspaceId && origin.root === workspace.root) notice(error.message, true)
+  } finally {
+    openingSource = false
+    ui.source.disabled = busy
+  }
+}
+
+function hideFileMenu() {
+  if (ui.fileMenu.matches(':popover-open')) ui.fileMenu.hidePopover()
+}
+
+function showFileMenu(event, pick, file) {
+  hideFileMenu()
+  const menu = ui.fileMenu
+  const box = pick.getBoundingClientRect()
+  const x = event.button === 2 ? event.clientX : box.left
+  ui.quickClick.textContent = sourceClick.label
+  ui.openEditor.onclick = () => {
+    hideFileMenu()
+    if (pick.isConnected) openSource(file)
+  }
+  menu.onbeforetoggle = e => {
+    pick.setAttribute('aria-expanded', String(e.newState === 'open'))
+  }
+  menu.showPopover()
+  const y = box.bottom + menu.offsetHeight + 6 <= innerHeight ? box.bottom + 2 : box.top - menu.offsetHeight - 2
+  menu.style.left = Math.max(4, Math.min(x, innerWidth - menu.offsetWidth - 4)) + 'px'
+  menu.style.top = Math.max(4, y) + 'px'
+  ui.openEditor.focus({ preventScroll: true })
+}
+
+window.addEventListener('blur', hideFileMenu)
+window.addEventListener('resize', hideFileMenu)
+ui.files.addEventListener('scroll', hideFileMenu)
+ui.fileMenu.onfocusout = hideFileMenu
 
 async function openTab(file) {
   if (busy) return
@@ -148,10 +205,12 @@ function folder(parent, id, label, files) {
 }
 
 function renderTree() {
+  hideFileMenu()
   const filter = ui.filter.value.toLowerCase()
   const focused = document.activeElement?.closest('.file')?.dataset.key
   const files = workspace.files.filter(f => f.path.toLowerCase().includes(filter))
   const tree = document.createDocumentFragment()
+  const gestures = [sourceClick.label, 'Ctrl/⌘ + ЛКМ', 'F4'].filter(Boolean).join(', ')
   for (const [area, label] of Object.entries(areas)) {
     const group = files.filter(f => f.area === area)
     if (!group.length) continue
@@ -172,7 +231,9 @@ function renderTree() {
       const active = current && key(file) === key(current)
       row.classList.toggle('active', Boolean(active))
       const pick = node('button', 'pick')
-      pick.title = file.unsupportedPath ? 'Имя файла не в UTF-8' : file.path
+      pick.title = file.unsupportedPath ? 'Имя файла не в UTF-8' : file.path + ' · ПКМ — меню · В редактор — ' + gestures
+      pick.setAttribute('aria-haspopup', 'menu')
+      pick.setAttribute('aria-expanded', 'false')
       pick.disabled = busy || file.unsupportedPath
       pick.setAttribute('aria-current', String(Boolean(active)))
       const kind = node('span', 'kind', file.kind)
@@ -185,13 +246,28 @@ function renderTree() {
         mark.title = file.binary ? 'Двоичный файл' : 'Статистика строк недоступна'
         pick.append(mark)
       }
-      pick.onclick = () => {
+      pick.oncontextmenu = event => {
+        if (pick.disabled) return
+        event.preventDefault()
+        event.stopPropagation()
+        if (matchesSourceClick(event, sourceClick.key)) {
+          hideFileMenu()
+          return openSource(file)
+        }
+        showFileMenu(event, pick, file)
+      }
+      pick.onclick = event => {
+        if (event.ctrlKey || event.metaKey) return openSource(file)
         if (sidebar) return openTab(file)
         if (compact.matches) ui.layout.classList.add('collapsed')
         if (!active) openFile(file)
       }
       if (!sidebar) pick.ondblclick = () => ui.layout.classList.add('collapsed')
       pick.onkeydown = event => {
+        if (event.key === 'F4' && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
+          event.preventDefault()
+          if (!event.repeat) openSource(file)
+        }
         if (event.code === 'Space' && !file.conflict) {
           event.preventDefault()
           changeFiles(area, [file])
@@ -254,6 +330,7 @@ function controls() {
   ui.reset.disabled = busy || !(dirty || stale)
   ui.prev.disabled = ui.next.disabled = busy || !remaining
   ui.close.disabled = busy
+  ui.source.disabled = busy || openingSource
   ui.resolve.hidden = !merge || index < 0
   ui.resolve.textContent = session.draft.decisions[index]?.done ? '✓ Разобран' : 'Отметить решённым'
   ui.resolve.setAttribute('aria-pressed', String(Boolean(session.draft.decisions[index]?.done)))
@@ -319,6 +396,7 @@ function takeSelection() {
 
 const actions = {
   controls,
+  source(position) { openSource(current, position) },
   edit(changes, doc) {
     const active = session
     const draft = manualEdit(review.sections, session.draft, changes, doc)
@@ -329,6 +407,7 @@ const actions = {
     const values = session.draft.values.slice()
     const block = review.sections[index]
     values[index] = normalize(revert ? block.result : block.right)
+    comparison.cursorPane = null
     comparison.active = index
     const decisions = session.draft.decisions.slice()
     decisions[index] = {}
@@ -337,6 +416,7 @@ const actions = {
   decide(index, side, accept) {
     const draft = decide(review, session.draft, index, side, accept)
     if (draft === session.draft) return
+    comparison.cursorPane = null
     comparison.active = index
     update(draft)
   }
@@ -590,6 +670,7 @@ ui.back.onclick = () => ui.layout.classList.remove('collapsed')
 ui.filter.oninput = () => { if (workspace) renderTree() }
 ui.refresh.onclick = () => refresh()
 ui.apply.onclick = apply
+ui.source.onclick = () => openSource(current, comparison?.sourcePosition())
 ui.undo.onclick = () => history('undo', 'redo')
 ui.redo.onclick = () => history('redo', 'undo')
 ui.reset.onclick = () => {
@@ -622,13 +703,17 @@ document.addEventListener('keyup', event => {
   if (navigationPressed.delete(event.code || event.key)) event.stopPropagation()
 }, true)
 document.addEventListener('keydown', event => {
+  if (ui.fileMenu.matches(':popover-open')) return
   if (!comparison || busy || ui.preferences.open || event.target.closest('input,textarea,select,.find-panel')) return
+  if (event.key === 'F4' && event.target.closest('.pick')) return
   const mod = event.ctrlKey || event.metaKey
   if (mod && event.code === 'KeyF' && folded) ui.fold.click()
   const chord = eventShortcut(event)
   if (chord === navigation.next || chord === navigation.prev) {
     navigationPressed.add(event.code || event.key)
     jump(chord === navigation.prev ? -1 : 1)
+  } else if (chord === 'F4') {
+    if (!event.repeat) ui.source.click()
   } else if (mod && event.key === 'Enter') apply()
   else if (mod && event.code === 'KeyZ') event.shiftKey ? ui.redo.click() : ui.undo.click()
   else if (mod && event.code === 'KeyY') ui.redo.click()

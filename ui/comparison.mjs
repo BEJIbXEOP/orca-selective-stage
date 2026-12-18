@@ -161,6 +161,14 @@ export class Comparison {
         this.numberObserver.observe(scroller.querySelector('.cm-lineNumbers'))
       }
       scroller.addEventListener('scroll', () => this.scroll(scroller.scrollTop))
+      code.addEventListener('mousedown', event => {
+        if (event.button !== 0 || !(event.ctrlKey || event.metaKey) || !event.target.closest('.cm-line')) return
+        const offset = pane.view.posAtCoords({ x: event.clientX, y: event.clientY })
+        if (offset == null) return
+        event.preventDefault()
+        event.stopPropagation()
+        actions.source(this.sourcePosition(pane, offset))
+      }, true)
       code.addEventListener('pointerup', () => {
         cancelAnimationFrame(this.selectionFrame)
         this.selectionFrame = requestAnimationFrame(() => this.select(pane))
@@ -171,8 +179,36 @@ export class Comparison {
     }
   }
 
+  sourcePosition(pane = this.cursorPane, offset) {
+    const active = Math.max(0, this.active)
+    if (!pane) {
+      // F7 moves the viewport without moving CodeMirror's cursor.
+      pane = this.merge ? this.panes.find(p => p.values[active]) : this.panes.at(-1)
+      pane ??= this.result
+      offset = pane.starts[active]
+    }
+    const { doc, selection } = pane.view.state
+    offset ??= selection.main.head
+    const row = doc.lineAt(offset)
+    const column = offset - row.from + 1
+    if (!this.merge && !this.unstage) {
+      const work = this.panes.at(-1)
+      if (pane === work) return { line: row.number, column }
+      const index = Math.min(pane.values.length - 1, pane.starts.findLastIndex(start => start <= offset))
+      const delta = row.number - doc.lineAt(pane.starts[index]).number
+      const line = work.view.state.doc.lineAt(work.starts[index]).number
+      return { line: line + Math.min(delta, Math.max(0, rows(work.values[index]).length - 1)), column }
+    }
+    const context = [-2, -1, 0, 1, 2].map(delta => {
+      const line = row.number + delta
+      return line > 0 && line <= doc.lines ? doc.line(line).text.slice(0, 160) : null
+    })
+    return { line: row.number, column, context }
+  }
+
   select(pane) {
     if (!this.parent.contains(pane.view.dom)) return
+    this.cursorPane = pane
     const selection = pane.view.state.selection
     const { from, to } = selection.main
     const start = pane.starts.findIndex((offset, i) =>
@@ -205,6 +241,7 @@ export class Comparison {
 
   jump(index) {
     cancelAnimationFrame(this.selectionFrame)
+    this.cursorPane = null
     this.activate(index)
     this.scroll(Math.max(0, this.positions[index] - 4 * this.height))
   }

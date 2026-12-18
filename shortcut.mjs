@@ -31,11 +31,20 @@ export function navigationShortcut(value, mac = false) {
 const punctuation = { Comma: ',', Period: '.', Slash: '/', Semicolon: ';', Quote: "'", BracketLeft: '[',
   BracketRight: ']', Backslash: '\\', Minus: '-', Equal: '=' }
 
+function heldModifiers(event) {
+  const mods = [event.ctrlKey, event.metaKey, event.altKey, event.shiftKey]
+  return modifiers.filter((_, i) => mods[i])
+}
+
+export function matchesSourceClick(event, binding) {
+  const keys = heldModifiers(event)
+  return event.button === 2 && keys.length > 0 && keys.join('+') === binding
+}
+
 export function eventShortcut(event) {
   if (event.isComposing || event.getModifierState?.('AltGraph')) return null
   // Use physical letter keys so a shortcut still works with a Cyrillic layout.
   const code = event.code || event.key
   const key = punctuation[code] ?? code.replace(/^(Key|Digit|Arrow)/, '')
-  const mods = [event.ctrlKey, event.metaKey, event.altKey, event.shiftKey]
-  return [...modifiers.filter((_, i) => mods[i]), key].join('+')
+  return [...heldModifiers(event), key].join('+')
 }

@@ -5,6 +5,7 @@ import { applyFile, changeFiles, conflict, fileStamp, gitStamp, listFiles, repoB
 import { reviewTab } from './review-tab.mjs'
 import { terminalDirectory } from './terminal.mjs'
 import { floatingEditor } from './floating.mjs'
+import { openSource, sourceTarget } from './source.mjs'
 
 const maxDraftSize = 950_000
 const statusInterval = 1500
@@ -19,7 +20,7 @@ function fileParams(input) {
   return input
 }
 
-export default function activate(orca, locate = terminalDirectory, now = Date.now, floating = floatingEditor(orca)) {
+export default function activate(orca, locate = terminalDirectory, now = Date.now, floating = floatingEditor(orca), reveal = openSource) {
   const uploads = new Map()
   const selections = new Map()
   const dirtyEditors = new Map()
@@ -117,6 +118,21 @@ export default function activate(orca, locate = terminalDirectory, now = Date.no
       if (result || !watch || attempt === 2) return result
       await delay(Math.max(0, 100 - (Date.now() - start)), undefined, { signal: context.signal })
     }
+  })
+
+  orca.panels.handle('source', async (input, { signal }) => {
+    const { workspaceId, path, area, position } = fileParams(input)
+    const repo = await focusedRepo(signal, input)
+    if (snapshot?.workspaceId !== workspaceId || snapshot.root !== repo.root ||
+        !snapshot.listing.files.some(f => f.path === path && f.area === area && !f.unsupportedPath)) {
+      throw conflict('Обновите список изменений перед открытием файла.')
+    }
+    const target = await sourceTarget(repo, path, position)
+    // Orca's custom editor command takes a file but no line or column.
+    // Keep jumps from a diff positioned in the native editor.
+    if (!position && await orca.settings.get('treeEditor') === 'solid') target.editor = 'solid'
+    const fallback = await reveal(target, signal)
+    return fallback ? { opened: true, fallback } : { opened: true }
   })
 
   orca.panels.handle('open', async (input, { signal, panel }) => {

@@ -25,6 +25,27 @@ show its file tree. The interface is in Russian.
    the index. You can apply a partial draft at any point. The remaining
    changes stay in the working copy.
 
+## Open the working file
+
+Press **F4** or click **В редактор** to open the working file in Orca at
+the cursor or the block selected with F7. Ctrl/Cmd+click a line to jump
+directly to it, or Ctrl/Cmd+click a filename in the tree to bypass the diff.
+Your draft stays open. This action uses the local Orca CLI.
+
+Right-click a filename in either tree and choose **Открыть в редакторе**.
+**Ctrl + right-click** opens the file immediately. Left-click opens the diff.
+
+- **⚙ → Редактор для файлов из дерева** defaults to **Orca · Source**.
+  You can choose **Solid Syntax**. If it is unavailable or the file type
+  is unsupported, the file opens in Source. Line jumps from a diff always
+  use Source.
+- **⚙ → Быстрое открытие из дерева** lets you change the right-click
+  modifiers or choose **Только меню** to always show the menu.
+
+For staged changes and merge conflicts the plugin matches the text and
+surrounding lines. The position is approximate when the line no longer
+exists. Deleted files and symbolic links are skipped.
+
 ## Read the tree
 
 | Group | Line counts compare | Button at the right edge |
@@ -159,6 +180,11 @@ before staging. Other platforms use the workspace path. Remote workspaces
 are unsupported. The plugin does not push commits or send telemetry.
 
 ## Version history
+
+### 2.7.0
+
+- Open the working file from the tree or jump to a line from a diff or merge.
+- Choose the tree editor and customize the Ctrl + right-click shortcut.
 
 ### 2.6.0
 

@@ -16,6 +16,16 @@
     <button id="options" title="Настройки Selective Stage" aria-label="Настройки Selective Stage" aria-haspopup="dialog" disabled>⚙</button>
     <button id="refresh" title="Обновить изменения" aria-label="Обновить">↻</button>
   </header>
+  <div id="fileMenu" popover="auto" role="menu" aria-label="Действия с файлом">
+    <button id="openEditor" role="menuitem" aria-label="Открыть в редакторе">
+      <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M6 3H3Q2 3 2 4V13Q2 14 3 14H12Q13 14 13 13V10M9 2H14V7M14 2L7 9"/>
+      </svg>
+      <span>Открыть в редакторе</span>
+      <small id="editorName"></small>
+      <kbd id="quickClick"></kbd>
+    </button>
+  </div>
   <dialog id="preferences" aria-labelledby="prefsTitle" aria-describedby="pluginVersion">
     <div class="bar">
       <strong id="prefsTitle">Настройки</strong>
@@ -78,6 +88,12 @@
         <div class="bar">
           <button id="back" title="Открыть список файлов">‹ Файлы</button>
           <strong id="filename"></strong>
+          <button id="source" title="Открыть рабочий файл в редакторе Orca · F4" aria-label="Открыть в редакторе" aria-keyshortcuts="F4">
+            <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M6 3H3Q2 3 2 4V13Q2 14 3 14H12Q13 14 13 13V10M9 2H14V7M14 2L7 9"/>
+            </svg>
+            <span>В редактор</span>
+          </button>
           <button id="prev" aria-label="Предыдущий необработанный блок">↑</button>
           <button id="next" aria-label="Следующий необработанный блок">↓</button>
           <button id="fold" title="Свернуть неизменённые строки" aria-label="Свернуть контекст">⋯</button>

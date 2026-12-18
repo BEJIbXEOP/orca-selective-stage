@@ -9,8 +9,9 @@ import { reviewTab } from './review-tab.mjs'
 import { activeHandle } from './terminal.mjs'
 import { floatingEditor } from './floating.mjs'
 import { shortcut } from './shortcut.mjs'
+import { locateLine, openSource } from './source.mjs'
 
-async function setup(t, locate, now, floating) {
+async function setup(t, locate, now, floating, reveal) {
   const root = await mkdtemp(join(tmpdir(), 'selective-tab-'))
   t.after(() => rm(root, { force: true, recursive: true }))
   const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8' })
@@ -31,19 +32,80 @@ async function setup(t, locate, now, floating) {
     }
     assert.fail(name)
   } }
-  activate({ host, settings: { get: async () => floating ? 'floating' : 'tab' }, panels: {
+  const settings = { treeEditor: 'source', diffTarget: floating ? 'floating' : 'tab' }
+  activate({ host, settings: { get: async key => settings[key] }, panels: {
     handle: (name, fn) => handlers.set(name, fn),
     post: (name, data) => events.push({ name, data })
-  } }, locate, now, floating)
+  } }, locate, now, floating, reveal)
   const call = (name, data, surface = 'panel') => handlers.get(name)({ workspaceId, root, ...data },
     { panel: { id: surface, surface } })
-  return { root, git, opened, events, call, host, workspaceId }
+  return { root, git, opened, events, call, host, workspaceId, settings }
 }
 
 test('identifies the frame from the host before requesting an editor document', async t => {
   const { call } = await setup(t)
   assert.equal(await call('surface'), 'panel')
   assert.equal(await call('surface', {}, 'editor'), 'editor')
+})
+
+test('opening a working file from a diff or tree leaves index, draft and floating window alone', async t => {
+  const opened = []
+  const { root, git, call, events, settings } = await setup(t, undefined, undefined, undefined, target => { opened.push(target) })
+  const file = { path: 'file', area: 'unstaged' }
+  await call('list')
+  await call('drafts', { files: [{ root, path: file.path }] }, 'editor')
+  await call('source', file)
+  settings.treeEditor = 'solid'
+  await call('source', file, 'editor')
+  await call('source', { ...file, position: { line: 1, column: 3 } }, 'editor')
+  const expected = { file: join(root, 'file'), worktree: 'id:local-test' }
+  assert.deepEqual(opened, [expected, { ...expected, editor: 'solid' }, { ...expected, line: 1, column: 3 }])
+  assert.deepEqual(events, [])
+  assert.equal(git('show', ':file'), 'staged\n')
+  assert.equal(await readFile(expected.file, 'utf8'), 'worktree\n')
+  await assert.rejects(call('files', { area: file.area, paths: [file.path] }), /черновик/)
+})
+
+test('Source opens directly and Solid requires an available editor for the file type', async () => {
+  const calls = []
+  const target = { file: '/test/app one.php', worktree: 'id:test' }
+  const native = ['file', 'open', '--path', target.file, '--worktree', target.worktree, '--focus']
+  const plugin = { pluginKey: 'local.darcula-solid-syntax', status: 'running',
+    customEditors: [{ id: 'solid', extensions: ['.php'] }] }
+  const invoke = async args => {
+    calls.push(args)
+    return { plugins: [plugin] }
+  }
+  await openSource(target, undefined, invoke)
+  assert.deepEqual(calls.splice(0), [native])
+  const solid = { ...target, editor: 'solid' }
+  await openSource(solid, undefined, invoke)
+  assert.deepEqual(calls.splice(0), [['plugin', 'list'], ['plugin', 'open', plugin.pluginKey, '--editor', target.file]])
+  for (const unavailable of [{ customEditors: [] }, { status: 'disabled', customEditors: plugin.customEditors }]) {
+    Object.assign(plugin, unavailable)
+    assert.match(await openSource(solid, undefined, invoke), /Orca/)
+    assert.deepEqual(calls.splice(0), [['plugin', 'list'], native])
+  }
+})
+
+test('opening source refuses removed files, symlinks, invalid positions and unlisted paths', async t => {
+  const { root, call } = await setup(t, undefined, undefined, undefined, () => assert.fail('unexpected open'))
+  await call('list')
+  const file = { path: 'file', area: 'unstaged' }
+  await assert.rejects(call('source', { ...file, position: { line: -1, column: 0 } }), /позиция/)
+  await assert.rejects(call('source', { ...file, path: '.git/config' }), /список/)
+  await assert.rejects(call('source', { ...file, path: '../file' }), /путь/)
+  await rm(join(root, 'file'))
+  await assert.rejects(call('source', file), /нет в рабочей копии/)
+  await symlink(join(root, '.git/config'), join(root, 'file'))
+  await assert.rejects(call('source', file), /обычный файл/)
+})
+
+test('source positions follow shifted text and clamp deleted rows and columns', () => {
+  const context = [null, 'class A', 'return value', 'end', null]
+  const text = 'preamble\r\nreturn value\r\n<<<<<<< HEAD\r\nclass A\r\nreturn value\r\nend'
+  assert.deepEqual(locateLine(text, { line: 2, column: 7, context }), { line: 5, column: 7 })
+  assert.deepEqual(locateLine('a\nb', { line: 40, column: 50, context }), { line: 2, column: 2 })
 })
 
 function pollInput({ workspaceId, cwd, treeId, gitState }, current) {
@@ -502,7 +564,7 @@ test('switching repositories inside one workspace isolates matching filenames, d
   assert.equal(list.branch, 'another')
   assert.equal(list.selection, null)
   const action = { paths: ['file'], area: 'unstaged' }
-  for (const [name, data] of [['review', file], ['apply', file], ['open', file], ['files', action]]) {
+  for (const [name, data] of [['review', file], ['apply', file], ['open', file], ['source', file], ['files', action]]) {
     await assert.rejects(first.call(name, data), /репозиторий изменился/)
   }
   assert.equal(first.git('show', ':file'), 'staged\n')

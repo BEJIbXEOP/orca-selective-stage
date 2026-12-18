@@ -43,6 +43,21 @@ header, .bar, #mode, .title, .file, summary { display: flex; align-items: center
 header, .bar, #mode { padding: 5px 9px; border-bottom: 1px solid var(--border); }
 header { background: var(--card); gap: 9px; }
 header strong { flex-shrink: 0; }
+#fileMenu {
+  position: fixed; inset: auto; margin: 0; padding: 4px; max-width: calc(100vw - 8px);
+  color: var(--fg); background: var(--card); border: 1px solid var(--border);
+  border-radius: 8px; box-shadow: 0 5px 18px #0005;
+}
+#openEditor {
+  display: grid; grid-template-columns: auto 1fr auto; align-items: center;
+  padding: 6px 9px; gap: 2px 9px; text-align: left; width: 100%; white-space: normal;
+}
+#openEditor svg { color: var(--edit); grid-row: span 2; }
+#openEditor span { grid-column: 2 / -1; }
+#editorName, #quickClick { font: 12px/1.35 system-ui, sans-serif; color: var(--muted); }
+#quickClick { text-align: right; }
+#openEditor:focus-visible { background: var(--hover); }
+.file .pick[aria-expanded=true] { background: color-mix(in srgb, var(--edit) 16%, transparent); }
 #preferences {
   color: var(--fg); background: var(--card); padding: 0;
   width: min(335px, 96vw); max-height: 94vh; overflow: auto;
@@ -72,6 +87,9 @@ header strong { flex-shrink: 0; }
 #cwd { color: var(--muted); }
 header button, #prev, #next, #undo, #redo, #close, #fold { font: 17px/1 system-ui; }
 .grow, #filename { flex: 1; }
+#source { display: flex; align-items: center; gap: 5px; flex: none; color: var(--edit); }
+#source svg { flex: none; }
+@media (max-width: 700px) { #source span { display: none; } }
 #summary, #branch, small, #mode { font-size: 12px; color: var(--muted); }
 #branch, #filename, .label, .title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #layout { flex: 1; min-height: 0; display: flex; }

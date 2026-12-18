@@ -2,12 +2,33 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { followTypography, typography } from './ui/typography.mjs'
-import { navigationKeys } from './ui/preferences.mjs'
-import { eventShortcut, navigationShortcut } from './shortcut.mjs'
+import { navigationKeys, sourceClickBinding } from './ui/preferences.mjs'
+import { eventShortcut, matchesSourceClick, navigationShortcut } from './shortcut.mjs'
 
 const editor = { cssFontFamily: '"Example Mono", monospace', fontSize: 16, fontWeight: '550', lineHeight: 24 }
 const manifest = JSON.parse(readFileSync(new URL('./orca-plugin.json', import.meta.url), 'utf8'))
 const defaults = Object.fromEntries(manifest.contributes.settings.map(item => [item.key, item.default]))
+
+test('right click shows the menu unless the quick-open modifiers match exactly', () => {
+  const click = { button: 2 }
+  const quick = { ...click, ctrlKey: true }
+  assert.equal(defaults.treeEditor, 'source')
+  assert.ok(!matchesSourceClick(click, sourceClickBinding().key))
+  assert.ok(matchesSourceClick(quick, sourceClickBinding().key))
+  assert.ok(!matchesSourceClick({ ...quick, shiftKey: true }, sourceClickBinding().key))
+  assert.ok(!matchesSourceClick({ ...quick, button: 0 }, sourceClickBinding().key))
+  assert.deepEqual(sourceClickBinding({ sourceRightClick: 'none' }), sourceClickBinding())
+  for (const sourceRightClick of ['off', 'invalid']) {
+    assert.ok(!matchesSourceClick(quick, sourceClickBinding({ sourceRightClick }).key))
+  }
+  for (let mask = 1; mask < 16; mask++) {
+    const event = { ...click, ctrlKey: mask & 1, metaKey: mask & 2, altKey: mask & 4, shiftKey: mask & 8 }
+    const options = manifest.contributes.settings.find(s => s.key === 'sourceRightClick').enum
+    const matches = options.filter(key => matchesSourceClick(event, key))
+    assert.equal(matches.length, 1)
+    assert.ok(sourceClickBinding({ sourceRightClick: matches[0] }).label.includes('ПКМ'))
+  }
+})
 
 test('block shortcuts have independent defaults and reject duplicate or unsafe bindings', () => {
   const original = { next: 'F7', prev: 'Shift+F7' }

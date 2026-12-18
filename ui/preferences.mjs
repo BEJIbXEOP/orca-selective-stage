@@ -4,6 +4,14 @@ import { eventShortcut, navigationShortcut, shortcut } from '../shortcut.mjs'
 const defaults = Object.fromEntries(manifest.contributes.settings.map(spec => [spec.key, spec.default]))
 const mac = globalThis.navigator?.platform?.startsWith('Mac')
 
+const rightClick = manifest.contributes.settings.find(spec => spec.key === 'sourceRightClick')
+
+export function sourceClickBinding(settings = {}) {
+  const key = settings.sourceRightClick === 'none' ? rightClick.default : settings.sourceRightClick ?? rightClick.default
+  const label = rightClick.enumLabels[rightClick.enum.indexOf(key)]
+  return label && key !== 'off' ? { key, label } : { key: 'off', label: '' }
+}
+
 export function navigationKeys(values = {}) {
   const next = navigationShortcut(values.nextBlockShortcut, mac) ?? defaults.nextBlockShortcut
   const prev = navigationShortcut(values.prevBlockShortcut, mac) ?? defaults.prevBlockShortcut
@@ -30,6 +38,7 @@ export function preferences(settings, ui) {
       const values = await settings.get()
       if (id !== revision) return
       saved = { ...defaults, ...values }
+      saved.sourceRightClick = sourceClickBinding(saved).key
       for (const [spec, field] of controls) {
         if (field !== document.activeElement || field.type !== 'text') {
           assign(field, saved[spec.key])

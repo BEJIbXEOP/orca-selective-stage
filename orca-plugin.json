@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "selective-stage",
   "name": "Selective Stage",
-  "version": "2.6.0",
+  "version": "2.7.0",
   "description": "Review local Git changes side by side, stage individual lines and resolve conflicts in a three-way editor.",
   "engines": {
     "orca": ">=1.4.309"
@@ -69,6 +69,64 @@
           "Справа от изменения"
         ],
         "description": "Расположение кнопки в diff с двумя колонками. При разрешении конфликтов кнопки остаются между версиями."
+      },
+      {
+        "key": "treeEditor",
+        "title": "Редактор для файлов из дерева",
+        "type": "string",
+        "default": "source",
+        "enum": [
+          "source",
+          "solid"
+        ],
+        "enumLabels": [
+          "Orca · Source",
+          "Solid Syntax"
+        ],
+        "description": "Для меню и быстрого открытия из дерева. Если Solid Syntax недоступен или формат не поддерживается, файл откроется в Orca."
+      },
+      {
+        "key": "sourceRightClick",
+        "title": "Быстрое открытие из дерева",
+        "type": "string",
+        "default": "Ctrl",
+        "enum": [
+          "Ctrl",
+          "Alt",
+          "Shift",
+          "Cmd",
+          "Ctrl+Alt",
+          "Ctrl+Shift",
+          "Alt+Shift",
+          "Cmd+Alt",
+          "Cmd+Shift",
+          "Ctrl+Cmd",
+          "Ctrl+Alt+Shift",
+          "Cmd+Alt+Shift",
+          "Ctrl+Cmd+Alt",
+          "Ctrl+Cmd+Shift",
+          "Ctrl+Cmd+Alt+Shift",
+          "off"
+        ],
+        "enumLabels": [
+          "Ctrl + ПКМ",
+          "Alt + ПКМ",
+          "Shift + ПКМ",
+          "⌘ + ПКМ",
+          "Ctrl + Alt + ПКМ",
+          "Ctrl + Shift + ПКМ",
+          "Alt + Shift + ПКМ",
+          "⌘ + Alt + ПКМ",
+          "⌘ + Shift + ПКМ",
+          "Ctrl + ⌘ + ПКМ",
+          "Ctrl + Alt + Shift + ПКМ",
+          "⌘ + Alt + Shift + ПКМ",
+          "Ctrl + ⌘ + Alt + ПКМ",
+          "Ctrl + ⌘ + Shift + ПКМ",
+          "Ctrl + ⌘ + Alt + Shift + ПКМ",
+          "Только меню"
+        ],
+        "description": "ПКМ по файлу открывает меню. Выбранное сочетание сразу открывает файл в редакторе."
       },
       {
         "key": "nextBlockShortcut",
