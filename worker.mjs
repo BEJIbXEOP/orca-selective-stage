@@ -63,6 +63,10 @@ export default function activate(orca, locate = terminalDirectory, now = Date.no
   }
 
   orca.panels.handle('surface', (_input, { panel }) => panel.surface)
+  orca.panels.handle('floating.status', (_input, { panel, signal }) => {
+    if (panel.id !== 'orca-cli') throw new Error('Проверка доступна только из Orca CLI.')
+    return floating.checkTarget(signal)
+  })
   orca.panels.handle('location', (_input, { signal }) => location(signal))
   function prepareStage({ workspaceId, root, area }, panel) {
     const view = floatingView

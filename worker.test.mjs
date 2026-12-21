@@ -7,7 +7,7 @@ import { test } from 'node:test'
 import activate from './worker.mjs'
 import { reviewTab } from './review-tab.mjs'
 import { activeHandle } from './terminal.mjs'
-import { floatingEditor, focusedX11Window } from './floating.mjs'
+import { floatingEditor, focusedX11Window, x11Display } from './floating.mjs'
 import { shortcut } from './shortcut.mjs'
 import { locateLine, openSource } from './source.mjs'
 
@@ -446,15 +446,36 @@ test('long reviews reuse a fresh check during renewal and discard it on blur', a
   assert.equal(sent, 2)
 })
 
+test('a worker without DISPLAY uses only its own active local X11 session', async () => {
+  const session = 'User=1000\nType=x11\nRemote=no\nActive=yes\nDisplay=:5.0\n'
+  const query = (response, env = {}) => x11Display(undefined, env, 1000, async (bin, args) => {
+    assert.equal(bin, 'loginctl')
+    if (args[0] === 'show-user') return { stdout: 'c2\n' }
+    assert.equal(args[1], 'c2')
+    return { stdout: response }
+  })
+  assert.equal(await query(session), ':5.0')
+  assert.equal(await query(session, { WAYLAND_DISPLAY: 'wayland-0' }), null)
+  assert.equal(await query(session, { DISPLAY: ':7' }), ':7')
+  for (const replacement of ['User=1001', 'Type=wayland', 'Remote=yes', 'Active=no', 'Display=remote:1']) {
+    assert.equal(await query(session + replacement + '\n'), null)
+  }
+})
+
 test('the X11 shortcut targets the exact focused Orca window and rejects another app', async () => {
   const calls = []
-  const exec = async (bin, args) => {
+  let visible = '456\n'
+  const exec = async (bin, args, options) => {
     assert.equal(bin, 'xdotool')
+    assert.equal(options.env.DISPLAY, ':5')
+    if (args[0] === 'search') return { stdout: visible }
     if (args[0] === 'getwindowfocus') return { stdout: '123\nWINDOW=456\nX=0\n' }
     calls.push(args)
   }
-  assert.equal(await focusedX11Window('pid:999', undefined, exec), null)
-  const send = await focusedX11Window('pid:123', undefined, exec)
+  assert.equal(await focusedX11Window('pid:999', undefined, ':5', exec), null)
+  const send = await focusedX11Window('pid:123', undefined, ':5', exec)
+  visible += '789\n'
+  assert.equal(await focusedX11Window('pid:123', undefined, ':5', exec), null)
   assert.equal(calls.length, 0)
   await send()
   assert.deepEqual(calls, [['key', '--window', '456', '--delay', '3', 'ctrl+alt+a']])
@@ -480,7 +501,7 @@ test('a late focus reply cannot minimize a replacement diff, and an uncertain ke
   }, undefined, undefined, Date.now, async () => async () => {
     sent++
     throw Error('uncertain')
-  })
+  }, async () => ':5')
   valid = 'switch'
   await view.minimize(editor, undefined, () => Boolean(valid))
   assert.equal(sent, 0)

@@ -135,11 +135,13 @@ open. Uncheck **Свернуть после добавления в Staged**
 to disable this behavior. **Сочетание для сворачивания** defaults to Ctrl+Alt+A.
 Set it to your actual Orca minimize or toggle shortcut. On Linux/X11 the plugin
 uses `xdotool` to send Ctrl+Alt+A directly to the focused Orca window after
-checking its process ID. Other bindings and platforms use the local
+checking its process ID. If the worker lacks `DISPLAY`, the plugin uses
+`loginctl` to locate the current user's active local X11 session.
+Other bindings and platforms use the local
 `orca-ide computer hotkey` command, as does Linux when xdotool is unavailable.
 A different binding can trigger a different action. The plugin checks for one
 visible Orca window and editor focus. While the floating diff has focus, it
-refreshes the window check every 12 seconds. The check expires after 15 seconds
+refreshes the Orca process ID every 12 seconds. The check expires after 15 seconds
 or on blur. The plugin verifies focus again before sending the shortcut.
 If keyboard control is unavailable, minimize manually.
 
@@ -186,6 +188,11 @@ before staging. Other platforms use the workspace path. Remote workspaces
 are unsupported. The plugin does not push commits or send telemetry.
 
 ## Version history
+
+### 2.7.2
+
+- Find the active local X11 session when Orca starts the worker without
+  `DISPLAY`, so the default shortcut can still use the fast path.
 
 ### 2.7.1
 
