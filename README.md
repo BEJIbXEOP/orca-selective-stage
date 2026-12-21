@@ -126,11 +126,17 @@ Orca CLI and expects the default home directory. If the editor does not respond,
 the plugin tries a project tab. An empty floating workspace in Orca 1.4.311 may
 briefly show a temporary about:blank tab.
 
-Successful staging refreshes the sidebar and minimizes the focused floating
-diff. Unstaging leaves it open. Uncheck **Свернуть после добавления в Staged**
+**В staged** starts minimizing the focused floating diff while Git checks
+the draft. The sidebar refreshes after a successful write. On failure, the
+plugin keeps your draft, reports the error in the sidebar and tries to
+restore the same diff if the workspace and selection are still current.
+Resolving a conflict minimizes after the write. Unstaging leaves the diff
+open. Uncheck **Свернуть после добавления в Staged**
 to disable this behavior. **Сочетание для сворачивания** defaults to Ctrl+Alt+A.
-Set it to your actual Orca minimize or toggle shortcut. This sends the specified
-chord via local `orca-ide computer hotkey` and does not change Orca keybindings.
+Set it to your actual Orca minimize or toggle shortcut. On Linux/X11 the plugin
+uses `xdotool` to send Ctrl+Alt+A directly to the focused Orca window after
+checking its process ID. Other bindings and platforms use the local
+`orca-ide computer hotkey` command, as does Linux when xdotool is unavailable.
 A different binding can trigger a different action. The plugin checks for one
 visible Orca window and editor focus. While the floating diff has focus, it
 refreshes the window check every 12 seconds. The check expires after 15 seconds
@@ -180,6 +186,11 @@ before staging. Other platforms use the workspace path. Remote workspaces
 are unsupported. The plugin does not push commits or send telemetry.
 
 ## Version history
+
+### 2.7.1
+
+- Minimize the floating diff while Git stages the draft. Send compact block
+  selections for large files and keep manual edits intact.
 
 ### 2.7.0
 

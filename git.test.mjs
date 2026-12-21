@@ -185,6 +185,16 @@ test('reviews the index against the worktree and preserves neighboring staged ed
   assert.equal(await get('file'), work)
 })
 
+test('compact stage picks preserve mixed line endings, skipped blocks and manual edits', async t => {
+  const { commit, put, review, apply, git } = await repository(t)
+  const middle = 'unchanged\n'.repeat(5000)
+  await commit('before\r\n' + middle + 'keep\nseparator\nold\n')
+  await put('file', 'after\r\n' + middle + 'skip\nseparator\nnew\n')
+  const view = await review()
+  await apply(view, [true, false, false, false, 'manual\n'])
+  assert.equal(git('show', ':file'), 'after\r\n' + middle + 'keep\nseparator\nmanual\n')
+})
+
 test('applies one block, then ignores an abandoned draft for another block', async (t) => {
   const { git, put, get, review, apply, commit } = await repository(t)
   await commit('left\ncommon\nright\n')

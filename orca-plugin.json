@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "selective-stage",
   "name": "Selective Stage",
-  "version": "2.7.0",
+  "version": "2.7.1",
   "description": "Review local Git changes side by side, stage individual lines and resolve conflicts in a three-way editor.",
   "engines": {
     "orca": ">=1.4.309"
@@ -42,7 +42,7 @@
         "title": "Свернуть после добавления в Staged",
         "type": "boolean",
         "default": true,
-        "description": "Только для плавающего diff в фокусе. При ошибке и при удалении из Staged окно остаётся открытым."
+        "description": "«В staged» сразу сворачивает плавающий diff в фокусе. При ошибке Git плагин сохраняет черновик и пытается вернуть окно. Удаление из Staged оставляет окно открытым."
       },
       {
         "key": "minimizeShortcut",
@@ -51,7 +51,7 @@
         "default": "Ctrl+Alt+A",
         "placeholder": "Ctrl+Alt+A",
         "maxLength": 48,
-        "description": "Укажите сочетание из настроек Orca для сворачивания или переключения плавающего пространства. Плагин отправляет его через Orca CLI. Другое сочетание выполнит другую команду."
+        "description": "Укажите сочетание для сворачивания или переключения плавающего пространства Orca. Другое сочетание выполнит другую команду. В Linux/X11 для Ctrl+Alt+A используется xdotool, в остальных случаях — Orca CLI."
       },
       {
         "key": "blockButtonPosition",

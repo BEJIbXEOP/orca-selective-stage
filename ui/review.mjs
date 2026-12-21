@@ -606,7 +606,8 @@ async function save(operation, target, message) {
   let success = false
   busy = true
   ++generation
-  renderTree()
+  // Don't rebuild hundreds of rows before the worker can hide the diff.
+  ui.files.inert = true
   controls()
   try {
     const result = await operation()
@@ -621,6 +622,7 @@ async function save(operation, target, message) {
     notice(error.message, true)
   } finally {
     busy = false
+    ui.files.inert = false
     renderTree()
     controls()
   }
@@ -651,7 +653,19 @@ async function apply() {
   }
   const { values, decisions, metadata, remove } = session.draft
   const common = { path: current.path, area: current.area, revision: review.revision }
-  const draft = JSON.stringify({ values, resolved: decisions.map(d => Boolean(d.done)), metadata, remove })
+  // The worker reconstructs these sections from the verified revision. Even
+  // large files fit in one request unless the user wrote a lot of custom text.
+  const compact = !current.conflict && current.area !== 'staged'
+  const draft = JSON.stringify({
+    values: compact ? values.map((value, i) => {
+      const section = review.sections[i]
+      if (value === normalize(section.result)) return false
+      if (value === normalize(section.right)) return true
+      return value
+    }) : values,
+    resolved: current.conflict ? decisions.map(d => Boolean(d.done)) : undefined,
+    metadata, remove
+  })
   await save(async () => {
     const small = draft.length <= 8000
     if (!small) {
@@ -736,6 +750,11 @@ async function start() {
     document.body.classList.add('sidebar')
     ui.filter.before(ui.notice)
     ui.files.textContent = 'Чтение изменений…'
+    orca.plugin.on('stage.failed', ({ workspaceId, root, path, message }) => {
+      if (workspace?.workspaceId === workspaceId && workspace.root === root) {
+        notice(`Не удалось добавить ${path} в Staged. ${message}`, true)
+      }
+    })
   } else {
     const doc = await orca.document.get()
     if (doc.content.text?.startsWith('selective-stage:')) token = doc.content.text

@@ -7,7 +7,7 @@ import { test } from 'node:test'
 import activate from './worker.mjs'
 import { reviewTab } from './review-tab.mjs'
 import { activeHandle } from './terminal.mjs'
-import { floatingEditor } from './floating.mjs'
+import { floatingEditor, focusedX11Window } from './floating.mjs'
 import { shortcut } from './shortcut.mjs'
 import { locateLine, openSource } from './source.mjs'
 
@@ -271,13 +271,14 @@ test('only the focused matching floating diff refreshes window discovery while p
   assert.equal(checks[0], checks[1])
 })
 
-test('only positive writes from the floating editor minimize, after notifying the sidebar', async t => {
+test('stage starts minimizing before repository lookup completes and notifies the tree only after writing', async t => {
   let count = 0
-  const { call, events, opened, git } = await setup(t, undefined, undefined, {
+  let blocked
+  const { call, events, opened, git } = await setup(t, async () => blocked, undefined, {
     open: async () => ({ panelId: 'editor', token: 'float' }),
     async minimize() {
       count++
-      assert.equal(events.at(-1).name, 'index.changed')
+      return true
     }
   })
   const file = { path: 'file', area: 'unstaged' }
@@ -287,9 +288,17 @@ test('only positive writes from the floating editor minimize, after notifying th
   assert.equal((await call('list', { token: 'other' }, 'editor')).selection, null)
   const { revision } = await call('review', file, 'editor')
   const draft = JSON.stringify({ values: ['partial\n'] })
-  await assert.rejects(call('apply', { ...file, revision: '0'.repeat(64), draft }, 'editor'))
+  await assert.rejects(call('apply', { ...file, revision, draft: '{' }, 'editor'))
   assert.equal(count, 0)
-  assert.deepEqual(await call('apply', { ...file, revision, draft }, 'editor'), { ok: true })
+  let resume
+  blocked = new Promise(resolve => { resume = resolve })
+  const result = call('apply', { ...file, revision, draft }, 'editor')
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(count, 1)
+  assert.equal(git('show', ':file'), 'staged\n')
+  assert.ok(!events.some(event => event.name === 'index.changed'))
+  resume()
+  assert.deepEqual(await result, { ok: true })
   assert.equal(events.at(-1).data.staged, true)
   assert.equal(git('show', ':file'), 'partial\n')
   assert.equal(count, 1)
@@ -299,6 +308,32 @@ test('only positive writes from the floating editor minimize, after notifying th
   assert.equal(count, 1)
   await call('files', { ...action, area: 'untracked' }, 'editor')
   assert.equal(count, 2)
+})
+
+test('a stale draft restores only the same hidden diff and signals failure without an index update', async t => {
+  let sent = true
+  const { call, events, host, git } = await setup(t, undefined, undefined, {
+    open: async () => ({ panelId: 'editor', token: 'float' }),
+    minimize: async () => sent
+  })
+  const file = { path: 'file', area: 'unstaged' }
+  await call('open', file)
+  const actions = []
+  const original = host.call
+  host.call = async (name, args) => {
+    if (name === 'commands.run') return actions.push(args.action)
+    return original(name, args)
+  }
+  const stale = { ...file, revision: '0'.repeat(64), draft: JSON.stringify({ values: ['partial\n'] }) }
+  await assert.rejects(call('apply', stale, 'editor'), /изменились/)
+  assert.deepEqual(actions, ['floatingWorkspace.maximize'])
+  assert.equal(events.at(-1).name, 'stage.failed')
+  assert.equal(events.at(-1).data.path, 'file')
+  sent = false
+  await assert.rejects(call('apply', stale, 'editor'), /изменились/)
+  assert.equal(actions.length, 1)
+  assert.ok(!events.some(event => event.name === 'index.changed'))
+  assert.equal(git('show', ':file'), 'staged\n')
 })
 
 test('a failed toggle preserves the Git result and a failed floating open falls back to the project', async t => {
@@ -409,6 +444,49 @@ test('long reviews reuse a fresh check during renewal and discard it on blur', a
   await view.minimize(editor)
   assert.equal(checks, 8)
   assert.equal(sent, 2)
+})
+
+test('the X11 shortcut targets the exact focused Orca window and rejects another app', async () => {
+  const calls = []
+  const exec = async (bin, args) => {
+    assert.equal(bin, 'xdotool')
+    if (args[0] === 'getwindowfocus') return { stdout: '123\nWINDOW=456\nX=0\n' }
+    calls.push(args)
+  }
+  assert.equal(await focusedX11Window('pid:999', undefined, exec), null)
+  const send = await focusedX11Window('pid:123', undefined, exec)
+  assert.equal(calls.length, 0)
+  await send()
+  assert.deepEqual(calls, [['key', '--window', '456', '--delay', '3', 'ctrl+alt+a']])
+})
+
+test('a late focus reply cannot minimize a replacement diff, and an uncertain key press is never repeated', async () => {
+  const editor = { panelId: 'editor', token: 'test' }
+  const app = { pid: 123 }
+  let ready, valid, sent = 0, cli = 0
+  const view = floatingEditor({
+    settings: { get: async () => ({ diffTarget: 'floating', autoMinimize: true, minimizeShortcut: 'Ctrl+Alt+A' }) },
+    panels: {
+      handle: (_, fn) => { ready = fn },
+      post(_, check) {
+        if (valid === 'switch') valid = false
+        ready(check, { panel: { id: editor.panelId, surface: 'editor' } })
+      }
+    }
+  }, async args => {
+    if (args[0] === 'status') return { app }
+    if (args[1] === 'list-windows') return { windows: [{ index: 0, app }] }
+    cli++
+  }, undefined, undefined, Date.now, async () => async () => {
+    sent++
+    throw Error('uncertain')
+  })
+  valid = 'switch'
+  await view.minimize(editor, undefined, () => Boolean(valid))
+  assert.equal(sent, 0)
+  await assert.rejects(view.minimize(editor), /uncertain/)
+  assert.equal(sent, 1)
+  assert.equal(cli, 0)
 })
 
 test('a configured chord is sent only to a single visible Orca window with the same focused diff', async () => {
@@ -564,7 +642,8 @@ test('switching repositories inside one workspace isolates matching filenames, d
   assert.equal(list.branch, 'another')
   assert.equal(list.selection, null)
   const action = { paths: ['file'], area: 'unstaged' }
-  for (const [name, data] of [['review', file], ['apply', file], ['open', file], ['source', file], ['files', action]]) {
+  const draft = { ...file, revision: '0'.repeat(64), draft: '{}' }
+  for (const [name, data] of [['review', file], ['apply', draft], ['open', file], ['source', file], ['files', action]]) {
     await assert.rejects(first.call(name, data), /репозиторий изменился/)
   }
   assert.equal(first.git('show', ':file'), 'staged\n')

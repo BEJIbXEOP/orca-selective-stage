@@ -401,11 +401,14 @@ function normalize(text) {
   return text.replace(/\r\n?/g, '\n')
 }
 
-function draftText(sections, values) {
-  if (!Array.isArray(values) || values.length !== sections.length ||
-      values.some((value) => typeof value !== 'string')) throw new Error('Черновик не совпадает с текущим diff.')
+function draftText(sections, values, allowPicks) {
+  if (!Array.isArray(values) || values.length !== sections.length) throw new Error('Черновик не совпадает с текущим diff.')
   return sections.map((section, index) => {
-    const value = values[index]
+    // A boolean references the original draft (false) or working copy (true).
+    // Reuse the normal line-ending logic for picks and manual text alike.
+    const pick = values[index]
+    const value = allowPicks && typeof pick === 'boolean' ? normalize(pick ? section.right : section.result) : pick
+    if (typeof value !== 'string') throw new Error('Черновик не совпадает с текущим diff.')
     for (const candidate of [section.result, section.right, section.left]) {
       if (candidate !== undefined && normalize(candidate) === value) return candidate
     }
@@ -553,7 +556,7 @@ export async function applyFile(root, input, signal) {
     }
     const model = await buildReview(root, dir, state, signal)
     if (!model.sections) throw new Error(model.message)
-    const draft = draftText(model.sections, values)
+    const draft = draftText(model.sections, values, !state.file.conflict && state.file.area !== 'staged')
     if (Buffer.byteLength(draft) > maxText) throw new Error('Результат слишком большой.')
     const resolving = state.file.conflict
     let result

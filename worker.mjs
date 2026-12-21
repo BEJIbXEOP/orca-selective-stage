@@ -147,7 +147,7 @@ export default function activate(orca, locate = terminalDirectory, now = Date.no
     if (await orca.settings.get('diffTarget') !== 'tab') {
       let editor
       try {
-        editor = await floating.open(signal)
+        editor = await floating.open(signal, area !== 'staged')
       } catch {
         signal?.throwIfAborted()
         fallback = 'Плавающий diff недоступен. Открыта вкладка проекта.'
@@ -155,7 +155,7 @@ export default function activate(orca, locate = terminalDirectory, now = Date.no
       // CLI startup can cross a workspace or terminal switch.
       await focusedRepo(signal, input)
       if (editor) {
-        floatingView = { ...editor, workspaceId, root }
+        floatingView = Object.assign(editor, { workspaceId, root })
         if (area !== 'staged') floating.prepare?.(floatingView)
         const selection = { workspaceId, root, token: editor.token, path, area, floating: true }
         selections.set(workspaceId, selection)
@@ -193,17 +193,22 @@ export default function activate(orca, locate = terminalDirectory, now = Date.no
     return reviewFile(root, path, signal, input.area)
   })
 
-  async function indexChanged({ workspaceId, root, path }, panel, signal, view) {
+  async function minimize(view, signal, valid = () => true) {
+    try {
+      return { hidden: await floating.minimize(view, signal, () => view === floatingView && valid()) }
+    } catch {
+      // A shortcut failure must never turn a successful write into a failed one.
+      return { warning: 'Индекс обновлён. Не удалось свернуть окно. Проверьте сочетание в настройках ⚙.' }
+    }
+  }
+
+  async function indexChanged({ workspaceId, root, path }, panel, signal, view, closing) {
     const change = { workspaceId, root, source: panel.id }
     if (view && path) change.staged = true
     orca.panels.post('index.changed', change)
     if (view && view === floatingView) {
-      try {
-        await floating.minimize(view, signal)
-      } catch {
-        // The index write succeeded even when Orca could not deliver the shortcut.
-        return { ok: true, warning: 'Индекс обновлён. Не удалось свернуть окно. Проверьте сочетание в настройках ⚙.' }
-      }
+      const { warning } = await (closing ?? minimize(view, signal))
+      if (warning) return { ok: true, warning }
     }
     return { ok: true }
   }
@@ -248,8 +253,6 @@ export default function activate(orca, locate = terminalDirectory, now = Date.no
 
   orca.panels.handle('apply', async (input, { signal, panel }) => {
     const { path, revision } = fileParams(input)
-    const view = prepareStage(input, panel)
-    const { root } = await focusedRepo(signal, input)
     if (typeof revision !== 'string' || !/^[a-f0-9]{64}$/.test(revision)) {
       throw new Error('Откройте свежий diff.')
     }
@@ -263,10 +266,32 @@ export default function activate(orca, locate = terminalDirectory, now = Date.no
     } catch {
       throw new Error('Некорректный черновик.')
     }
-    await applyFile(root, {
-      path, area: input.area, revision, values: params.values, metadata: params.metadata === true,
-      remove: params.remove === true, resolved: params.resolved
-    }, signal)
-    return indexChanged(input, panel, signal, view)
+    const view = prepareStage(input, panel)
+    // Only the floating "В staged" action is optimistic. Validate the active
+    // repo and write Git in parallel, keeping the draft until Git confirms.
+    let failed = false
+    const closing = view && ['unstaged', 'untracked'].includes(input.area)
+      ? minimize(view, signal, () => !failed) : null
+    try {
+      const { root } = await focusedRepo(signal, input)
+      await applyFile(root, {
+        path, area: input.area, revision, values: params.values, metadata: params.metadata === true,
+        remove: params.remove === true, resolved: params.resolved
+      }, signal)
+    } catch (error) {
+      failed = true
+      if (closing && view === floatingView) {
+        orca.panels.post('stage.failed', { workspaceId: view.workspaceId, root: view.root, path, message: error.message })
+        if ((await closing).hidden && view === floatingView) {
+          // Maximize is idempotent. Never toggle again or bring back a newer diff.
+          const context = await orca.host.call('workspace.readContext', {}, { signal }).catch(() => null)
+          if (context?.workspaceId === view.workspaceId && view === floatingView) {
+            await orca.host.call('commands.run', { action: 'floatingWorkspace.maximize' }, { signal }).catch(() => {})
+          }
+        }
+      }
+      throw error
+    }
+    return indexChanged(input, panel, signal, view, closing)
   })
 }
