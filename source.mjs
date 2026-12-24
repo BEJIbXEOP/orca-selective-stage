@@ -73,14 +73,19 @@ async function local(args, signal) {
 
 export async function openSource({ file, worktree, line, column, editor }, signal, invoke = local) {
   if (editor === 'solid') {
-    const { plugins } = await invoke(['plugin', 'list'], signal)
-    const solid = ['local.darcula-solid-syntax', 'bejibxeop.darcula-solid-syntax']
-      .map(key => plugins.find(plugin => plugin.pluginKey === key))
-      .find(plugin => ['running', 'idle'].includes(plugin?.status) &&
-        plugin.customEditors?.some(e => e.id === 'solid' && e.extensions.some(ext => file.toLowerCase().endsWith(ext))))
-    if (solid) {
-      await invoke(['plugin', 'open', solid.pluginKey, '--editor', file], signal)
-      return
+    try {
+      const { plugins } = await invoke(['plugin', 'list'], signal)
+      const solid = ['local.darcula-solid-syntax', 'bejibxeop.darcula-solid-syntax']
+        .map(key => plugins.find(plugin => plugin.pluginKey === key))
+        .find(plugin => ['running', 'idle'].includes(plugin?.status) &&
+          plugin.customEditors?.some(e => e.id === 'solid' && e.extensions.some(ext => file.toLowerCase().endsWith(ext))))
+      if (solid) {
+        await invoke(['plugin', 'open', solid.pluginKey, '--editor', file], signal)
+        return
+      }
+    } catch {
+      // The editor can become unavailable between listing plugins and opening the file.
+      signal?.throwIfAborted()
     }
   }
   const args = ['file', 'open', '--path', file, '--worktree', worktree, '--focus']

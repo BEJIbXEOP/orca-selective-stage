@@ -2,7 +2,7 @@ import { Comparison } from './comparison.mjs'
 import { followTypography } from './typography.mjs'
 import { navigationKeys, preferences, sourceClickBinding } from './preferences.mjs'
 import { eventShortcut, matchesSourceClick } from '../shortcut.mjs'
-import { decide, dirtyDrafts, draftsFor, initialDraft, isDirty, manualEdit, nextPending, normalize, rows, takeLines } from '../src/draft.mjs'
+import { decide, dirtyDrafts, draftsFor, initialDraft, isDirty, manualEdit, nextPending, normalize, rows, takeLines, toggleSkip } from '../src/draft.mjs'
 
 const ui = Object.fromEntries([...document.querySelectorAll('[id]')].map(node => [node.id, node]))
 const areas = { staged: 'Staged', unstaged: 'Unstaged', untracked: 'Untracked', conflicts: 'Conflicts' }
@@ -36,7 +36,7 @@ let sourceClick = sourceClickBinding()
 
 function applyNavigation(settings) {
   navigation = navigationKeys(settings)
-  ui.editorName.textContent = settings?.treeEditor === 'solid' ? 'Solid Syntax' : 'Orca · Source'
+  ui.editorName.textContent = settings?.treeEditor === 'source' ? 'Orca · Source' : 'Solid Syntax'
   const binding = sourceClickBinding(settings)
   if (binding.key !== sourceClick.key) {
     sourceClick = binding
@@ -284,7 +284,7 @@ function renderTree() {
   if (focused) [...ui.files.querySelectorAll('.file')].find(row => row.dataset.key === focused)?.firstChild.focus()
 }
 
-function showProgress({ blocks, pending }) {
+function showProgress({ blocks, pending, skipped }) {
   const total = blocks.size
   const left = pending.length
   ui.progress.hidden = !total
@@ -293,15 +293,17 @@ function showProgress({ blocks, pending }) {
   if (ui.progressLabel.textContent !== label) ui.progressLabel.textContent = label
   ui.progress.classList.toggle('complete', !left)
   ui.progress.title = (current.conflict ? 'Конфликты' : 'Блоки изменений') + ` · Обработано ${total - left} из ${total}`
+  if (skipped.size) ui.progress.title += ` · Пропущено: ${skipped.size}`
   // Show individual blocks while there is room, then switch to a continuous bar.
   ui.meter.classList.toggle('continuous', total > 24)
   if (total > 24) {
+    ui.meter.style.setProperty('--taken', (100 * (total - left - skipped.size) / total) + '%')
     ui.meter.style.setProperty('--completed', (100 * (total - left) / total) + '%')
     ui.meter.replaceChildren()
   } else {
     const segments = []
     for (const [index, block] of blocks) {
-      const segment = node('span', block.done ? 'finished' : '')
+      const segment = node('span', skipped.has(index) ? 'skipped' : block.done ? 'finished' : '')
       segment.classList.toggle('current', index === comparison.active)
       segments.push(segment)
     }
@@ -322,12 +324,13 @@ function controls() {
   const index = comparison.active
   ui.filename.textContent = ui.filename.title = current.path
   showProgress(comparison.progress)
-  ui.summary.hidden = !dirty
-  ui.apply.textContent = merge ? 'Решено' : current.area === 'staged' ? 'Убрать из staged' : 'В staged'
-  ui.apply.disabled = busy || stale || (merge ? remaining > 0 : !dirty)
+  ui.summary.hidden = !dirty && !stale
+  ui.summary.textContent = stale ? 'Черновик устарел' : 'Черновик'
+  ui.apply.textContent = busy ? 'Запись…' : merge ? 'Решено' : current.area === 'staged' ? 'Убрать из staged' : 'В staged'
+  updateApplyControls()
   ui.undo.disabled = busy || !session.undo.length
   ui.redo.disabled = busy || !session.redo.length
-  ui.reset.disabled = busy || !(dirty || stale)
+  ui.reset.disabled = busy || !(dirty || stale || comparison.progress.skipped.size)
   ui.prev.disabled = ui.next.disabled = busy || !remaining
   ui.close.disabled = busy
   ui.source.disabled = busy || openingSource
@@ -412,6 +415,11 @@ const actions = {
     const decisions = session.draft.decisions.slice()
     decisions[index] = {}
     update({ ...session.draft, values, decisions })
+  },
+  skip(index) {
+    comparison.cursorPane = null
+    comparison.active = index
+    update(toggleSkip(session.draft, index))
   },
   decide(index, side, accept) {
     const draft = decide(review, session.draft, index, side, accept)
@@ -568,6 +576,7 @@ async function refresh(target = current, message = '', poll = false, force = fal
       else {
         current = found
         renderTree()
+        if (comparison) updateApplyControls()
       }
       return
     }
@@ -597,8 +606,29 @@ async function refresh(target = current, message = '', poll = false, force = fal
 }
 
 function following() {
-  const files = workspace.files.filter(f => !f.unsupportedPath)
-  return files[files.indexOf(current) + 1]
+  if (!current) return
+  const active = key(current)
+  const index = workspace.files.findIndex(file => key(file) === active)
+  if (index >= 0) return workspace.files.find((file, i) => i > index && !file.unsupportedPath)
+}
+
+function stageNextFile() {
+  if (!current.conflict && current.area !== 'staged') return following()
+}
+
+function updateApplyControls() {
+  const next = stageNextFile()
+  const pending = comparison.progress.pending.length
+  const advancing = next && ui.nextFile.checked
+  ui.nextFileOption.hidden = !next
+  ui.nextFile.disabled = busy || !next
+  ui.nextFileOption.title = next ? 'После записи в Staged открыть ' + next.path : 'Дальше файлов нет'
+  ui.apply.disabled = busy || stale || (current.conflict ? pending > 0 : !session.dirty || (advancing && pending > 0))
+  if (busy) ui.apply.title = 'Идёт запись в индекс'
+  else if (stale) ui.apply.title = 'Черновик устарел. Обновите diff перед записью.'
+  else if ((advancing || current.conflict) && pending > 0) ui.apply.title = 'Разберите оставшиеся блоки'
+  else if (!current.conflict && !session.dirty) ui.apply.title = 'В черновике нет изменений для индекса'
+  else ui.apply.title = 'Применить · Ctrl+Enter'
 }
 
 async function save(operation, target, message) {
@@ -646,6 +676,8 @@ async function changeFiles(area, files) {
 
 async function apply() {
   if (ui.apply.disabled || !session) return
+  const next = ui.nextFile.checked ? stageNextFile() : undefined
+  const target = current.conflict ? following() : next ?? current
   if ([...dirtyDrafts(draftCaches)].some(d =>
     d.root === workspace.root && d.session !== session && d.path === current.path)) {
     notice('Есть черновик этого файла в другой группе или рабочем пространстве. Сбросьте один из двух черновиков.', true)
@@ -673,10 +705,11 @@ async function apply() {
         await request('draft.part', { revision: common.revision, offset, part: draft.slice(offset, offset + 8000) })
       }
     }
-    const result = await request('apply', small ? { ...common, draft } : { ...common, length: draft.length })
+    const operation = { ...common, keepOpen: Boolean(next) }
+    const result = await request('apply', small ? { ...operation, draft } : { ...operation, length: draft.length })
     drafts.delete(key(current))
     return result
-  }, current.conflict ? following() : current, current.conflict ? 'Конфликт решён.' : 'Индекс обновлён.')
+  }, target, current.conflict ? 'Конфликт решён.' : 'Индекс обновлён.')
 }
 
 ui.tree.onclick = () => ui.layout.classList.toggle('collapsed')
@@ -684,6 +717,7 @@ ui.back.onclick = () => ui.layout.classList.remove('collapsed')
 ui.filter.oninput = () => { if (workspace) renderTree() }
 ui.refresh.onclick = () => refresh()
 ui.apply.onclick = apply
+ui.nextFile.onchange = updateApplyControls
 ui.source.onclick = () => openSource(current, comparison?.sourcePosition())
 ui.undo.onclick = () => history('undo', 'redo')
 ui.redo.onclick = () => history('redo', 'undo')

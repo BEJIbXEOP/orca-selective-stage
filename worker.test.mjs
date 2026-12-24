@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import activate from './worker.mjs'
 import { reviewTab } from './review-tab.mjs'
-import { activeHandle } from './terminal.mjs'
+import { activeHandle, terminalHostPids } from './terminal.mjs'
 import { floatingEditor, focusedX11Window, x11Display } from './floating.mjs'
 import { shortcut } from './shortcut.mjs'
 import { locateLine, openSource } from './source.mjs'
@@ -32,7 +32,7 @@ async function setup(t, locate, now, floating, reveal) {
     }
     assert.fail(name)
   } }
-  const settings = { treeEditor: 'source', diffTarget: floating ? 'floating' : 'tab' }
+  const settings = { diffTarget: floating ? 'floating' : 'tab' }
   activate({ host, settings: { get: async key => settings[key] }, panels: {
     handle: (name, fn) => handlers.set(name, fn),
     post: (name, data) => events.push({ name, data })
@@ -55,11 +55,11 @@ test('opening a working file from a diff or tree leaves index, draft and floatin
   await call('list')
   await call('drafts', { files: [{ root, path: file.path }] }, 'editor')
   await call('source', file)
-  settings.treeEditor = 'solid'
+  settings.treeEditor = 'source'
   await call('source', file, 'editor')
   await call('source', { ...file, position: { line: 1, column: 3 } }, 'editor')
   const expected = { file: join(root, 'file'), worktree: 'id:local-test' }
-  assert.deepEqual(opened, [expected, { ...expected, editor: 'solid' }, { ...expected, line: 1, column: 3 }])
+  assert.deepEqual(opened, [{ ...expected, editor: 'solid' }, expected, { ...expected, line: 1, column: 3 }])
   assert.deepEqual(events, [])
   assert.equal(git('show', ':file'), 'staged\n')
   assert.equal(await readFile(expected.file, 'utf8'), 'worktree\n')
@@ -86,6 +86,16 @@ test('Source opens directly and Solid requires an available editor for the file 
     assert.match(await openSource(solid, undefined, invoke), /Orca/)
     assert.deepEqual(calls.splice(0), [['plugin', 'list'], native])
   }
+  plugin.status = 'running'
+  const openSolid = ['plugin', 'open', plugin.pluginKey, '--editor', target.file]
+  assert.match(await openSource(solid, undefined, async args => {
+    if (args[1] === 'open' && args[0] === 'plugin') {
+      calls.push(args)
+      throw Error('Editor unavailable')
+    }
+    return invoke(args)
+  }), /Orca/)
+  assert.deepEqual(calls.splice(0), [['plugin', 'list'], openSolid, native])
 })
 
 test('opening source refuses removed files, symlinks, invalid positions and unlisted paths', async t => {
@@ -308,6 +318,23 @@ test('stage starts minimizing before repository lookup completes and notifies th
   assert.equal(count, 1)
   await call('files', { ...action, area: 'untracked' }, 'editor')
   assert.equal(count, 2)
+})
+
+test('stage and advance writes the index and refreshes the tree without minimizing the diff', async t => {
+  let toggles = 0
+  const { call, events, git, root, workspaceId } = await setup(t, undefined, undefined, {
+    open: async () => ({ panelId: 'editor', token: 'float' }),
+    async minimize() { toggles++ }
+  })
+  const file = { path: 'file', area: 'unstaged' }
+  await call('open', file)
+  const { revision } = await call('review', file, 'editor')
+  const draft = JSON.stringify({ values: ['partial\n'] })
+  assert.deepEqual(await call('apply', { ...file, revision, draft, keepOpen: true }, 'editor'), { ok: true })
+  assert.equal(git('show', ':file'), 'partial\n')
+  assert.equal(await readFile(join(root, file.path), 'utf8'), 'worktree\n')
+  assert.deepEqual(events.at(-1), { name: 'index.changed', data: { workspaceId, root, source: 'editor' } })
+  assert.equal(toggles, 0)
 })
 
 test('a stale draft restores only the same hidden diff and signals failure without an index update', async t => {
@@ -624,6 +651,29 @@ test('sidebar respects editor drafts and notifies the other view after staging',
   await call('files', action)
   assert.equal(git('show', ':file'), 'worktree\n')
   assert.deepEqual(events.at(-1), { name: 'index.changed', data: { workspaceId, root, source: 'panel' } })
+})
+
+test('Linux terminal discovery keeps old and new Orca hosts across upgrades', { skip: process.platform !== 'linux' }, async t => {
+  const root = await mkdtemp(join(tmpdir(), 'selective-host-'))
+  t.after(() => rm(root, { force: true, recursive: true }))
+  const daemon = join(root, 'daemon')
+  const proc = join(root, 'proc')
+  await mkdir(daemon)
+  async function host(name, pid, exe) {
+    await writeFile(join(daemon, name), JSON.stringify({ pid }))
+    const dir = join(proc, String(pid))
+    await mkdir(dir, { recursive: true })
+    await symlink('/bin/' + exe, join(dir, 'exe'))
+  }
+  await host('pty-host-v1.pid', 101, 'orca-terminal-host (deleted)')
+  await host('pty-host-v2.pid', 202, 'orca-terminal-host')
+  await host('daemon-v75.pid', 303, 'orca-terminal-host')
+  await host('pty-host-v3.pid', 404, 'other-terminal-host')
+  await writeFile(join(daemon, 'pty-host-v4.pid'), '{"pid":505}')
+  await writeFile(join(daemon, 'pty-host-v5.pid'), '{')
+  assert.deepEqual(new Set(await terminalHostPids(daemon, proc)), new Set([101, 202]))
+  await rm(join(daemon, 'pty-host-v1.pid'))
+  assert.deepEqual(await terminalHostPids(daemon, proc), [202])
 })
 
 test('focus follows the active leaf of the selected tab, independent of titles and list order', () => {

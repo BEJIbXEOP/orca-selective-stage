@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
-import { readFile, readlink, stat } from 'node:fs/promises'
+import { readdir, readFile, readlink, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join } from 'node:path'
 import { promisify } from 'node:util'
@@ -41,15 +41,34 @@ async function selectedHandle(directory, signal) {
   return activeHandle(JSON.parse(stdout).result, directory)
 }
 
-// Only inspect direct children of the current user's Orca PTY host. Match the
+// After an Orca upgrade, existing panes can stay on an older PTY host
+// while new panes are created by a newer one in the same profile.
+export async function terminalHostPids(daemon, proc = '/proc') {
+  const pids = new Set()
+  for (const entry of await readdir(daemon, { withFileTypes: true })) {
+    if (!entry.isFile() || !/^pty-host-v\d+\.pid$/.test(entry.name)) continue
+    try {
+      const { pid } = JSON.parse(await readFile(join(daemon, entry.name), 'utf8'))
+      if (!Number.isSafeInteger(pid) || pid <= 0) continue
+      const dir = join(proc, String(pid))
+      if ((await stat(dir)).uid !== process.getuid()) continue
+      const exe = await readlink(join(dir, 'exe'))
+      if (basename(exe).replace(/ \(deleted\)$/, '') === 'orca-terminal-host') pids.add(pid)
+    } catch {
+      // Stale or partially written records must not hide another live host.
+    }
+  }
+  return [...pids]
+}
+
+// Only inspect direct children of the current user's Orca PTY hosts. Match the
 // exact terminal handle, never export the environment or read shell history.
 async function findShells(handles, signal) {
   const home = executables.userData || process.env.ORCA_USER_DATA_PATH ||
     join(process.env.XDG_CONFIG_HOME || join(homedir(), '.config'), 'orca')
-  const { pid } = JSON.parse(await readFile(join(home, 'daemon', 'pty-host-v1.pid'), 'utf8'))
-  if (!Number.isSafeInteger(pid) || pid <= 0 ||
-      basename(await readlink('/proc/' + pid + '/exe')).replace(/ \(deleted\)$/, '') !== 'orca-terminal-host') return
-  const { stdout } = await run('ps', ['--ppid', String(pid), '-o', 'pid='], { signal, timeout: 1500 })
+  const pids = await terminalHostPids(join(home, 'daemon'))
+  if (!pids.length) return
+  const { stdout } = await run('ps', ['--ppid', pids.join(','), '-o', 'pid='], { signal, timeout: 1500 })
   const children = new Set(stdout.match(/\d+/g) ?? [])
   for (const [handle, shell] of shells) if (!children.has(shell.pid)) shells.delete(handle)
   const prefix = 'ORCA_TERMINAL_HANDLE='

@@ -18,6 +18,9 @@ show its file tree. The interface is in Russian.
    on the right to take a block. For deletions, the arrow sits beside the
    empty space. To take just a few lines, select them on the side where they exist
    and click **Взять строки**.
+   Click **×** to skip the rest of the block. Your picks and manual edits
+   stay in the draft. Skipped blocks appear gray on the progress bar and
+   are excluded from F7 navigation. Click the amber arrow to undo a skip.
 2. Check the footer. In the example, the new Rose entry has a gray background
    on the right. **Осталось 3 из 4** means three of four blocks still need
    review. **F7** and **Shift+F7** jump between those blocks.
@@ -35,8 +38,8 @@ Your draft stays open. This action uses the local Orca CLI.
 Right-click a filename in either tree and choose **Открыть в редакторе**.
 **Ctrl + right-click** opens the file immediately. Left-click opens the diff.
 
-- **⚙ → Редактор для файлов из дерева** defaults to **Orca · Source**.
-  You can choose **Solid Syntax**. If it is unavailable or the file type
+- **⚙ → Редактор для файлов из дерева** defaults to **Solid Syntax**.
+  You can choose **Orca · Source**. If Solid Syntax is unavailable or the file type
   is unsupported, the file opens in Source. Line jumps from a diff always
   use Source.
 - **⚙ → Быстрое открытие из дерева** lets you change the right-click
@@ -188,6 +191,13 @@ before staging. Other platforms use the workspace path. Remote workspaces
 are unsupported. The plugin does not push commits or send telemetry.
 
 ## Version history
+
+### 2.8.0
+
+- Skip a block or its remaining lines with **×** in two-way diffs.
+- Block buttons now have a colored background and border. Blue takes a
+  change into the draft and amber reverts it. In conflicts, green accepts
+  a change and red rejects it. Disabled buttons are gray.
 
 ### 2.7.2
 

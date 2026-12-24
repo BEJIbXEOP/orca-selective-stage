@@ -155,7 +155,7 @@ details details { margin-left: 10px; }
 }
 .file .kind { font: bold 11px monospace; color: var(--edit); }
 .kind[data-kind=A], .kind[data-kind="?"] { color: var(--plus); }
-.kind[data-kind=D], .error, .rail button.reject { color: var(--minus); }
+.kind[data-kind=D], .error { color: var(--minus); }
 .kind[data-kind="!"], .dirty { color: var(--warn); }
 .bulk, .switch {
   display: grid; place-items: center; flex: none; width: 23px; height: 21px; min-width: 0; min-height: 0; padding: 0;
@@ -174,11 +174,18 @@ main { display: flex; flex: 1; min-width: 0; flex-direction: column; overflow: h
 #empty { margin: auto; padding: 20px; text-align: center; color: var(--muted); }
 #panes { flex: 1; min-height: 0; display: flex; overflow-x: auto; }
 #reviewFooter, #progress, .footer-actions { display: flex; align-items: center; gap: 12px; }
+.file-actions { display: flex; align-items: center; gap: 8px; }
 #reviewFooter {
   container-type: inline-size; flex: none; flex-wrap: wrap; row-gap: 6px;
   padding: 6px 10px; background: var(--card); border-top: 1px solid var(--border);
 }
 #apply { min-height: 28px; padding-inline: 14px; }
+#nextFileOption {
+  display: flex; align-items: center; gap: 5px;
+  white-space: nowrap; user-select: none; cursor: pointer;
+}
+#nextFileOption:has(input:disabled) { color: var(--muted); cursor: default; }
+#nextFile { margin: 0; accent-color: var(--accent); cursor: inherit; }
 #summary::before { content: ''; display: inline-block; margin: 0 6px 2px 0; width: 6px; height: 6px; border-radius: 50%; background: var(--warn); }
 .footer-actions { margin-left: auto; justify-content: flex-end; flex-wrap: wrap; row-gap: 5px; }
 #progress { font-variant-numeric: tabular-nums; white-space: nowrap; }
@@ -195,9 +202,11 @@ main { display: flex; flex: 1; min-width: 0; flex-direction: column; overflow: h
 #meter span { flex: 1; border-radius: 3px; background: var(--track); }
 #meter .current { background: var(--edit); }
 #meter .finished { background: var(--plus); }
+#meter .skipped { background: var(--muted); }
 #meter.continuous {
   border-radius: 3px;
-  background: linear-gradient(to right, var(--plus) var(--completed), var(--track) var(--completed));
+  background: linear-gradient(to right, var(--plus) var(--taken),
+    var(--muted) var(--taken) var(--completed), var(--track) var(--completed));
 }
 @container (max-width: 550px) {
   #progress { flex-direction: column; align-items: stretch; gap: 4px; }
@@ -274,58 +283,87 @@ main { display: flex; flex: 1; min-width: 0; flex-direction: column; overflow: h
   line-height: var(--row-height);
 }
 #panes .cm-lineNumbers .cm-gutterElement { font-size: max(9px, calc(var(--code-size) - 2px)); }
-.rail { width: 36px; position: relative; flex: none; overflow: hidden; background: var(--bg); border-inline: 1px solid var(--border); }
-.merge .rail { width: 46px; }
+#panes { --action-gap: 8px; --button-width: calc(46px + var(--action-gap)); }
+.rail { width: calc(var(--button-width) + 2px); position: relative; flex: none; overflow: hidden; background: var(--bg); border-inline: 1px solid var(--border); }
 .rail::before { content: ''; display: block; height: 28px; background: var(--card); border-bottom: 1px solid var(--border); position: relative; z-index: 1; }
-.track { position: absolute; top: 29px; width: 100%; isolation: isolate; }
-.join { position: absolute; width: 100%; display: flex; justify-content: center; align-items: flex-start; }
+.track {
+  position: absolute; top: 29px; width: 100%; isolation: isolate;
+  transform: translateY(calc(-1 * var(--scroll-top, 0px)));
+}
+.join {
+  position: absolute; top: var(--block-top); width: 100%; padding-inline: 1px; display: flex;
+  justify-content: center; align-items: flex-start; gap: var(--action-gap);
+}
 .join::before {
   content: ''; position: absolute; inset: 0;
   clip-path: polygon(0 var(--start-top, 0), 100% var(--end-top, 0), 100% var(--end), 0 var(--start));
   background: color-mix(in srgb, var(--tone) 30%, transparent);
 }
 .join.active { box-shadow: inset 0 2px var(--tone); }
-.join::after {
-  content: ''; position: absolute; inset: 2px 1px auto; height: calc(min(26px, var(--row-height)) - 3px);
-  border-radius: 5px; background: color-mix(in srgb, var(--bg) 82%, transparent);
-  pointer-events: none;
-}
+/* Color describes the action, independent of the change behind it. */
 .rail button {
-  position: relative; z-index: 1; flex: 1; min-width: 0; min-height: 0; height: min(26px, var(--row-height));
-  display: grid; place-items: center; padding: 0; color: var(--fg);
-  transition: background-color 90ms ease;
+  --action: var(--edit);
+  --action-height: min(26px, var(--row-height));
+  --action-margin: 0px;
+  position: relative; z-index: 1; flex: 1; min-width: 0; min-height: 0;
+  height: var(--action-height); margin-block: var(--action-margin);
+  /* Keep the actions at the top of the viewport until their block scrolls past. */
+  top: clamp(0px, calc(var(--scroll-top, 0px) - var(--block-top)),
+    calc(100% - var(--action-height) - 2 * var(--action-margin)));
+  display: grid; place-items: center; padding: 0;
+  color: color-mix(in srgb, var(--action) 70%, var(--fg));
 }
+.rail button.revert { --action: var(--warn); }
+.merge .rail button { --action: var(--plus); }
+.rail button.reject { --action: var(--minus); }
+.rail button:disabled { --action: var(--muted); opacity: .55; }
+/* Inset the face only. Keep the whole cell clickable, even at small font sizes. */
+.rail button::before {
+  content: ''; position: absolute; inset: 1px 0; z-index: -1; border-radius: 5px;
+  background-color: color-mix(in srgb, var(--action) 24%, var(--code-bg));
+  border: 1px solid color-mix(in srgb, var(--action) 66%, var(--code-bg));
+  box-shadow: inset 0 1px #ffffff18, 0 1px 2px #0003;
+  transition: background-color 90ms ease, border-color 90ms ease;
+}
+.rail button:hover:enabled { background: transparent; }
+.rail button:hover:enabled::before {
+  background-color: color-mix(in srgb, var(--action) 33%, var(--code-bg));
+  border-color: var(--action);
+}
+.rail button:active:enabled::before {
+  box-shadow: inset 0 1px 3px #0005;
+}
+.rail button:disabled::before { box-shadow: none; }
 .rail svg {
   width: min(17px, var(--row-height)); height: min(17px, var(--row-height));
   fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round;
 }
 /* Take points into the editable pane. Revert points back to the source. */
 .result + .rail :is(.take, .append) svg, .rail:has(+ .result) .revert svg { transform: scaleX(-1); }
-.rail button:hover:enabled { background-color: color-mix(in srgb, var(--fg) 8%, transparent); }
 [data-buttons=right]:not(.merge) .rail { order: 1; border-right: 0; }
 [data-buttons=right]:not(.merge) .join::before {
   clip-path: none; background: color-mix(in srgb, var(--tone) 12%, transparent);
 }
 [data-buttons]:not(.merge, [data-buttons=center]) .rail + .pane { border-left: 1px solid var(--border); }
 /* Reserve space inside CodeMirror's sticky gutter, keeping controls outside its aria-hidden DOM. */
-[data-buttons=gutter]:not(.merge) { --button-width: 26px; }
-[data-buttons=gutter]:not(.merge) .rail + .pane .cm-gutters { padding-right: var(--button-width); }
+[data-buttons=gutter]:not(.merge) .rail + .pane .cm-gutters {
+  padding-right: calc(var(--button-width) + var(--action-gap));
+}
 [data-buttons=gutter]:not(.merge) .rail {
   width: var(--button-width); margin-right: calc(-1 * var(--button-width));
   left: calc(1px + var(--number-width)); margin-top: 29px; z-index: 201;
   background: transparent; border: 0; pointer-events: none;
 }
 [data-buttons=gutter]:not(.merge) .track { top: 0; }
-[data-buttons=gutter]:not(.merge) :is(.rail, .join)::before,
-[data-buttons=gutter]:not(.merge) .join::after { content: none; }
+[data-buttons=gutter]:not(.merge) :is(.rail, .join)::before { content: none; }
 [data-buttons=gutter]:not(.merge) .join.active { box-shadow: none; }
 [data-buttons=gutter]:not(.merge) .rail button {
-  pointer-events: auto; margin: 1px 2px;
-  height: min(24px, var(--row-height) - 2px);
-  background-color: color-mix(in srgb, var(--fg) 8%, transparent);
+  --action-height: min(24px, var(--row-height) - 2px);
+  --action-margin: 1px;
+  pointer-events: auto;
 }
-[data-buttons=gutter]:not(.merge) .join.active button { color: var(--tone); }
-[data-buttons=gutter]:not(.merge) .rail button:hover { background-color: color-mix(in srgb, var(--fg) 16%, transparent); }
+[data-buttons=gutter]:not(.merge) .rail button::before { inset: 0; }
+.join.active button:enabled::before { border-color: var(--action); }
 .add, .done { --tone: var(--plus); }
 .del { --tone: var(--minus); }
 .change { --tone: var(--edit); }
@@ -336,6 +374,7 @@ main { display: flex; flex: 1; min-width: 0; flex-direction: column; overflow: h
 .handled { --tone: #888; }
 .cm-line.marked.handled, .spacer.handled { background: color-mix(in srgb, #888 22%, var(--code-bg)); }
 .handled .word { background: transparent; }
+.merge .handled .word { background-color: color-mix(in srgb, var(--warn) 34%, transparent); }
 .folded { display: block; width: 100%; min-height: 0; font: max(10px, calc(var(--code-size) - 2px))/var(--row-height) system-ui; background: var(--card); color: var(--muted); padding: 0; }
 @media (max-width: 700px) {
   aside { width: 100%; border: 0; }

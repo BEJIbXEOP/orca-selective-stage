@@ -134,7 +134,7 @@ export default function activate(orca, locate = terminalDirectory, now = Date.no
     const target = await sourceTarget(repo, path, position)
     // Orca's custom editor command takes a file but no line or column.
     // Keep jumps from a diff positioned in the native editor.
-    if (!position && await orca.settings.get('treeEditor') === 'solid') target.editor = 'solid'
+    if (!position && await orca.settings.get('treeEditor') !== 'source') target.editor = 'solid'
     const fallback = await reveal(target, signal)
     return fallback ? { opened: true, fallback } : { opened: true }
   })
@@ -270,7 +270,7 @@ export default function activate(orca, locate = terminalDirectory, now = Date.no
     } catch {
       throw new Error('Некорректный черновик.')
     }
-    const view = prepareStage(input, panel)
+    const view = input.keepOpen === true ? null : prepareStage(input, panel)
     // Only the floating "В staged" action is optimistic. Validate the active
     // repo and write Git in parallel, keeping the draft until Git confirms.
     let failed = false

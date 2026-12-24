@@ -30,12 +30,14 @@ export function initialDraft(review) {
 export function blockProgress(review, draft) {
   const blocks = new Map()
   const pending = []
+  const skipped = new Set()
   review.sections.forEach((section, index) => {
     if (!section.block) return
     const decision = draft.decisions[index]
+    if (!review.file.conflict && decision.skipped) skipped.add(index)
     const done = review.file.conflict
       ? Boolean(decision.done)
-      : draft.values[index] === normalize(section.right)
+      : skipped.has(index) || draft.values[index] === normalize(section.right)
     blocks.set(index, {
       done,
       left: done || decision.left !== undefined,
@@ -43,12 +45,21 @@ export function blockProgress(review, draft) {
     })
     if (!done) pending.push(index)
   })
-  return { blocks, pending }
+  return { blocks, pending, skipped }
 }
 
 export function nextPending(pending, active, direction) {
   if (direction < 0) return pending.findLast(index => index < active) ?? pending.at(-1)
   return pending.find(index => index > active) ?? pending[0]
+}
+
+// Skip only the remaining changes. Keep any lines the user has already
+// selected or typed, and never turn a skipped block into an index write.
+export function toggleSkip(draft, index) {
+  const decisions = draft.decisions.slice()
+  const { skipped, ...previous } = decisions[index]
+  decisions[index] = skipped ? previous : { ...previous, skipped: true }
+  return { ...draft, decisions }
 }
 
 export function offsets(values) {

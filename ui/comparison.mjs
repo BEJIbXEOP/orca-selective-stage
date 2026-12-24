@@ -27,16 +27,29 @@ class Space extends WidgetType {
   }
 }
 
-function wordMarks(text, other, start, marks) {
-  if (!text || !other || text === other || text.length + other.length > 12000) return
-  const parts = diffWordsWithSpace(text, other, { maxEditLength: 180 })
-  if (!parts) return
-  for (const part of parts) {
-    if (part.added) continue
-    const end = start + part.value.length
-    if (part.removed && part.value.trim()) marks.push(Decoration.mark({ class: 'word' }).range(start, end))
-    start = end
+function wordMarks(text, comparisons, start, marks) {
+  if (!text) return
+  const changed = []
+  for (const other of new Set(comparisons)) {
+    if (!other || text === other || text.length + other.length > 12000) continue
+    const parts = diffWordsWithSpace(text, other, { maxEditLength: 180 })
+    if (!parts) continue
+    let from = start
+    for (const part of parts) {
+      if (part.added) continue
+      const to = from + part.value.length
+      if (part.removed && part.value.trim()) changed.push([from, to])
+      from = to
+    }
   }
+  // The result can differ from both sources at the same position.
+  const merged = []
+  for (const [from, to] of changed.sort((a, b) => a[0] - b[0])) {
+    const last = merged.at(-1)
+    if (last && from <= last[1]) last[1] = Math.max(last[1], to)
+    else merged.push([from, to])
+  }
+  for (const [from, to] of merged) marks.push(Decoration.mark({ class: 'word' }).range(from, to))
 }
 
 function decorate(pane, block, index, info, color, other, expand) {
@@ -62,7 +75,7 @@ function decorate(pane, block, index, info, color, other, expand) {
       marks.push(Decoration.line({ class: 'marked ' + tone }).range(doc.lineAt(pos).from))
       pos += row.length
     }
-    if (!handled) wordMarks(text, other, start, marks)
+    if (info.merge || !handled) wordMarks(text, other, start, marks)
   }
   const gap = info.size - count
   if (gap > 0) {
@@ -236,7 +249,7 @@ export class Comparison {
       const scroller = view.scrollDOM
       if (Math.abs(scroller.scrollTop - top) > 1) scroller.scrollTop = top
     }
-    for (const track of this.rails) track.style.transform = 'translateY(-' + top + 'px)'
+    for (const track of this.rails) track.style.setProperty('--scroll-top', top + 'px')
   }
 
   jump(index) {
@@ -292,14 +305,17 @@ export class Comparison {
       const decision = draft.decisions[i]
       const status = this.progress.blocks.get(i)
       const picked = decision.picked && new Set(decision.picked)
-      const info = { counts, size, fold, height, status, picked }
+      const info = { counts, size, fold, height, status, picked, merge: this.merge }
       this.positions.push(top)
       const before = this.unstage ? section.right : section.result
       const after = this.unstage ? section.result : section.right
       const color = this.merge ? (status?.done ? 'done' : 'conflict') :
         !before ? 'add' : !after ? 'del' : 'change'
+      const left = normalize(section.left)
+      const right = normalize(section.right)
       for (const pane of this.panes) {
-        const other = pane === this.result ? normalize(section.right) : draft.values[i] || normalize(section[pane.key === 'left' ? 'right' : 'left'])
+        const other = pane === this.result ? (this.merge ? [left, right] : [right])
+          : [draft.values[i] || (pane.key === 'left' ? right : left)]
         decorate(pane, section.block, i, info, color, other, () => {
           this.expanded.add(i)
           this.draw(draft, folded)
@@ -313,7 +329,7 @@ export class Comparison {
           const join = document.createElement('div')
           join.className = 'join ' + (status[side] ? 'handled' : color)
           join.dataset.index = i
-          join.style.top = top + 'px'
+          join.style.setProperty('--block-top', top + 'px')
           join.style.height = Math.max(1, size) * height + 'px'
           join.style.setProperty('--start', Math.max(2, counts[left.key] * height) + 'px')
           join.style.setProperty('--end', Math.max(2, counts[right.key] * height) + 'px')
@@ -329,10 +345,18 @@ export class Comparison {
             blockButton(join, icon, title,
               () => this.actions.decide(i, side, true), locked)
             blockButton(join, 'reject', 'Отклонить ' + name, () => this.actions.decide(i, side, false), locked)
+          } else if (decision.skipped) {
+            blockButton(join, 'reject', 'Блок пропущен', null, true)
+            blockButton(join, 'revert', 'Отменить пропуск блока', () => this.actions.skip(i))
+          } else if (status.done) {
+            blockButton(join, 'revert', 'Вернуть блок', () => this.actions.take(i, true))
+            blockButton(join, 'accept', 'Блок перенесён', null, true)
           } else {
-            const equal = status.done
-            blockButton(join, equal ? 'revert' : 'take', equal ? 'Вернуть блок' : 'Взять блок в черновик',
-              () => this.actions.take(i, equal))
+            blockButton(join, 'take', 'Взять блок в черновик', () => this.actions.take(i, false))
+            const partial = draft.values[i] !== normalize(section.result)
+            const title = partial ? 'Пропустить остаток блока, сохранив черновик' :
+              this.unstage ? 'Оставить блок в Staged' : 'Пропустить блок, оставить изменения в рабочем файле'
+            blockButton(join, 'reject', title, () => this.actions.skip(i))
           }
           track.append(join)
         })

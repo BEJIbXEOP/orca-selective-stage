@@ -12,7 +12,7 @@ const defaults = Object.fromEntries(manifest.contributes.settings.map(item => [i
 test('right click shows the menu unless the quick-open modifiers match exactly', () => {
   const click = { button: 2 }
   const quick = { ...click, ctrlKey: true }
-  assert.equal(defaults.treeEditor, 'source')
+  assert.equal(defaults.treeEditor, 'solid')
   assert.ok(!matchesSourceClick(click, sourceClickBinding().key))
   assert.ok(matchesSourceClick(quick, sourceClickBinding().key))
   assert.ok(!matchesSourceClick({ ...quick, shiftKey: true }, sourceClickBinding().key))

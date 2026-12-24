@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "selective-stage",
   "name": "Selective Stage",
-  "version": "2.7.2",
+  "version": "2.8.0",
   "description": "Review local Git changes side by side, stage individual lines and resolve conflicts in a three-way editor.",
   "engines": {
     "orca": ">=1.4.309"
@@ -74,7 +74,7 @@
         "key": "treeEditor",
         "title": "Редактор для файлов из дерева",
         "type": "string",
-        "default": "source",
+        "default": "solid",
         "enum": [
           "source",
           "solid"
